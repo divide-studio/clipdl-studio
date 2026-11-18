@@ -18,6 +18,10 @@ from clip_downloader.download import DownloadRequest, deno_path, parse_time
 from clip_downloader.jobs import DownloadQueue
 from clip_downloader.library import DownloadLibrary
 from clip_downloader.search import VideoSearch
+from clip_downloader.youtube_tab import YouTubeTab
+
+DEFAULT_FONT_SIZE = 11
+FONT_SIZES = tuple(range(9, 15))
 
 
 def settings_file():
@@ -44,6 +48,36 @@ def check_environment():
             "yt_dlp": version("yt-dlp"), **result}
 
 
+def configure_windows_dpi():
+    """Let Tk render text at the display's native DPI on Windows."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        # Tk uses the system DPI for its initial font and widget sizes.
+        if ctypes.windll.shcore.SetProcessDpiAwareness(1) == 0:
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except (AttributeError, OSError):
+        pass
+
+
+
+def configure_ui_fonts(root, size):
+    from tkinter import font, ttk
+
+    for name in ("TkDefaultFont", "TkTextFont", "TkFixedFont", "TkMenuFont", "TkHeadingFont"):
+        named_font = font.nametofont(name, root=root)
+        named_font.configure(size=size)
+
+    style = ttk.Style(root)
+    row_height = font.nametofont("TkDefaultFont", root=root).metrics("linespace")
+    style.configure("Treeview", font="TkDefaultFont", rowheight=row_height + root.winfo_pixels("6p"))
+    style.configure("Treeview.Heading", font="TkHeadingFont")
+
 
 class Application:
     def __init__(self, root):
@@ -52,6 +86,9 @@ class Application:
         self.root = root
         self.closing = False
         saved = load_settings()
+        font_size = saved.get("font_size")
+        self.font_size = font_size if type(font_size) is int and font_size in FONT_SIZES else DEFAULT_FONT_SIZE
+        configure_ui_fonts(root, self.font_size)
         self.directory = tk.StringVar(value=saved.get("directory", "D:\\Youtube"))
         self.quality = tk.StringVar(value=saved.get("quality", "1080p"))
         if self.quality.get() not in ("720p", "1080p", "最高画質"):
@@ -68,7 +105,8 @@ class Application:
         root.title("Clip Downloader")
         root.geometry("960x780")
         root.minsize(780, 650)
-        self.notebook = ttk.Notebook(root)
+        ttk.Style(root).configure("Main.TNotebook.Tab", padding=("6p", "2p"))
+        self.notebook = ttk.Notebook(root, style="Main.TNotebook")
         self.notebook.pack(fill="both", expand=True)
         frame = ttk.Frame(self.notebook, padding=18)
         self.download_frame = frame
@@ -134,10 +172,23 @@ class Application:
             row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.search = VideoSearch(self.notebook, self.add_search_urls, self.queue_search_urls)
         self.notebook.insert(0, self.search.frame)
+        self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
+                                  self.save_settings, self.add_search_urls, self.queue_search_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
                                        lambda record: self.analysis.open(record))
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
         self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings)
+        appearance = ttk.Frame(self.notebook, padding=18)
+        self.notebook.add(appearance, text="設定")
+        ttk.Label(appearance, text="文字サイズ（ポイント）").grid(row=0, column=0, sticky="w")
+        self.font_size_choice = tk.StringVar(value=str(self.font_size))
+        font_picker = ttk.Combobox(appearance, textvariable=self.font_size_choice,
+                                   values=FONT_SIZES, state="readonly", width=4)
+        font_picker.grid(row=0, column=1, padx=8)
+        self.font_size_status = tk.StringVar()
+        ttk.Button(appearance, text="適用", command=self.apply_font_size).grid(row=0, column=2)
+        ttk.Label(appearance, textvariable=self.font_size_status).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -184,6 +235,16 @@ class Application:
         self.downloads.limit = int(self.parallel.get())
         self.save_settings()
 
+    def apply_font_size(self):
+        previous = self.font_size
+        self.font_size = int(self.font_size_choice.get())
+        if self.save_settings():
+            configure_ui_fonts(self.root, self.font_size)
+            self.font_size_status.set("文字サイズを保存しました。")
+        else:
+            self.font_size = previous
+            self.font_size_status.set("文字サイズを保存できませんでした。")
+
     def save_settings(self):
         try:
             target = settings_file()
@@ -192,7 +253,9 @@ class Application:
             temporary.write_text(json.dumps({"directory": self.directory.get(),
                                              "quality": self.quality.get(),
                                              "parallel": self.downloads.limit,
+                                             "font_size": self.font_size,
                                              "analysis": self.analysis.saved,
+                                             "youtube_oauth_file": self.youtube.client_file.get(),
                                              "studio_wsl_path": self.analysis_history.studio_location.get().strip()}, ensure_ascii=False),
                                  encoding="utf-8")
             temporary.replace(target)
@@ -306,6 +369,7 @@ class Application:
         self.analysis_history.poll()
         self.analysis.poll()
         self.search.poll()
+        self.youtube.poll()
         self.library.poll()
         self.downloads.poll(self.handle_event)
         for job in self.downloads.jobs:
@@ -352,6 +416,7 @@ def main():
     if args.check:
         print(json.dumps(check_environment(), ensure_ascii=False, indent=2))
         return
+    configure_windows_dpi()
     import tkinter as tk
     root = tk.Tk()
     app = Application(root)

@@ -34,6 +34,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
 保存先・画質・並列数は `%LOCALAPPDATA%\ClipDownloader\settings.json` に記憶します。
 Cookie認証、会員限定動画、プレイリスト一括取得は未対応です。Studio連携は後述の設定が必要です。
+
+## YouTube連携
+
+「YouTube連携」タブでは、接続したアカウントの高評価動画と自分の再生リストを参照できます。
+選択動画はダウンロード欄へ追加できます。再生リストの一括ダウンロードはしません。
+視聴履歴と「後で見る」はYouTube公式APIから取得できません。
+
+1. Google CloudでYouTube Data API v3を有効にし、「デスクトップアプリ」用のOAuthクライアントを作成します。
+2. ダウンロードしたOAuth JSONを**リポジトリ外**に保存し、タブの「選択…」で指定します。
+3. 「アカウントを選んで接続」を押し、ブラウザで対象のGoogleアカウントを選んで読み取りアクセスを許可します。
+4. 高評価、再生リストを開き、必要なら「さらに表示」で続きを読み込みます。
+
+接続先チャンネルを画面に表示します。「接続解除」でこのPCの認証情報を削除できます。
+OAuth JSONのパスだけを設定ファイルに記憶し、トークンはWindowsのDPAPIで暗号化して
+`%LOCALAPPDATA%\ClipDownloader\youtube-token.dat` に保存します。どちらもGit管理しません。
+Googleアカウントのパスワードはアプリに入力しません。
 公開動画でも取得元の制限や仕様変更により失敗することがあります。
 その場合はログを確認し、必要に応じてyt-dlpと依存を更新してください。
 

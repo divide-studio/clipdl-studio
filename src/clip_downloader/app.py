@@ -5,8 +5,12 @@ import json
 import multiprocessing as mp
 import os
 import platform
+import sqlite3
 import subprocess
 import sys
+import uuid
+from contextlib import closing
+from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
@@ -34,6 +38,14 @@ def load_settings():
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def queue_database():
+    path = settings_file().with_name("download-queue.db")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, request TEXT NOT NULL)")
+    return db
 
 
 def check_environment():
@@ -156,6 +168,11 @@ class Application:
         ttk.Button(actions, text="保存フォルダを開く", command=self.open_folder).pack(side="right")
         table_frame = ttk.Frame(frame)
         table_frame.grid(row=7, column=0, columnspan=3, sticky="nsew")
+        resume_actions = ttk.Frame(table_frame)
+        resume_actions.pack(side="top", fill="x")
+        ttk.Button(resume_actions, text="選択したDLを再開", command=self.resume_selected).pack(side="left")
+        ttk.Button(resume_actions, text="停止したDLを一覧から削除",
+                   command=self.remove_selected).pack(side="left", padx=8)
         self.table = ttk.Treeview(table_frame, columns=("video", "range", "progress"),
                                   show="headings", selectmode="extended", height=8)
         for key, title, width in (("video", "動画", 390), ("range", "区間", 130),
@@ -194,6 +211,56 @@ class Application:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(150, self.poll)
         self.url_text.focus_set()
+        self.restore_downloads()
+
+    def restore_downloads(self):
+        if not settings_file().with_name("download-queue.db").is_file():
+            return
+        try:
+            with closing(queue_database()) as db:
+                for (payload,) in db.execute("SELECT request FROM downloads ORDER BY rowid"):
+                    try:
+                        request = DownloadRequest(**json.loads(payload))
+                        job = self.downloads.add(request)
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    job.state, job.progress = "cancelled", "中断（再開可能）"
+                    self.table.insert("", "end", iid=job.id)
+                    self.refresh_row(job)
+        except (OSError, sqlite3.Error) as error:
+            self.append_log(f"キューを復元できませんでした: {error}")
+
+    def selected_interrupted(self):
+        selected = set(self.table.selection())
+        return [job for job in self.downloads.jobs if job.id in selected
+                and isinstance(job.request, DownloadRequest) and job.state in ("cancelled", "error")]
+
+    def resume_selected(self):
+        if self.closing:
+            return
+        for job in self.selected_interrupted():
+            job.state, job.progress = "pending", "再開待ち"
+            job.terminal = None
+            job.stopping = False
+            job.stop_thread = None
+            job.dead_polls = 0
+            self.refresh_row(job)
+        self.downloads.launch_pending()
+
+    def forget_download(self, job):
+        try:
+            with closing(queue_database()) as db, db:
+                db.execute("DELETE FROM downloads WHERE id = ?", (job.request.resume_id,))
+            return True
+        except (OSError, sqlite3.Error) as error:
+            self.append_log(f"保存したキューを更新できませんでした: {error}")
+            return False
+
+    def remove_selected(self):
+        for job in self.selected_interrupted():
+            if self.forget_download(job):
+                self.table.delete(job.id)
+                self.downloads.jobs.remove(job)
 
     def add_search_urls(self, urls):
         if self.closing:
@@ -306,11 +373,19 @@ class Application:
                 parse_time(self.start_time.get()) if self.partial.get() else None,
                 parse_time(self.end_time.get()) if self.partial.get() else None,
                 self.skip_existing.get(),
+                uuid.uuid4().hex,
             ) for url in urls]
             for request in requests:
                 request.validate()
         except ValueError as error:
             messagebox.showerror("入力を確認してください", str(error))
+            return False
+        try:
+            with closing(queue_database()) as db, db:
+                db.executemany("INSERT INTO downloads VALUES (?, ?)",
+                               [(r.resume_id, json.dumps(asdict(r))) for r in requests])
+        except (OSError, sqlite3.Error) as error:
+            messagebox.showerror("キューを保存できません", str(error))
             return False
         self.set_parallel()
         for request in requests:
@@ -351,6 +426,8 @@ class Application:
                 job.progress = "取得・結合中…"
         elif kind == "finished":
             if job.state in ("done", "skipped"):
+                if isinstance(job.request, DownloadRequest) and job.request.resume_id:
+                    self.forget_download(job)
                 self.library.invalidate()
             result = (job.terminal or {}).get("result", {})
             self.append_log(f"[{job.id}] {job.progress}: {result.get('output', '')}")

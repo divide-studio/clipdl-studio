@@ -44,7 +44,7 @@ class DownloadQueue:
 
     def add(self, request):
         request.validate()
-        job = Job(request, str(len(self.jobs) + 1))
+        job = Job(request, str(int(self.jobs[-1].id) + 1 if self.jobs else 1))
         self.jobs.append(job)
         return job
 

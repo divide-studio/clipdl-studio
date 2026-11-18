@@ -47,11 +47,11 @@ class QueueTests(unittest.TestCase):
 class GuiTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
-        self.app = Application(self.root)
         self.temp = tempfile.TemporaryDirectory()
         self.settings_patch = patch("clip_downloader.app.settings_file",
                                     return_value=Path(self.temp.name) / "settings.json")
         self.settings_patch.start()
+        self.app = Application(self.root)
         self.app.directory.set(self.temp.name)
 
     def tearDown(self):
@@ -108,6 +108,25 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.app.downloads.jobs[0].state, "error")
         self.assertTrue((Path(self.temp.name) / "settings.json").exists())
         self.assertFalse(self.app.start_button.instate(["disabled"]))
+
+    def test_restore_resume_and_remove(self):
+        with patch.object(self.app.downloads, "launch_pending"):
+            self.assertTrue(self.app.start(["https://example.org/video"]))
+        original = self.app.downloads.jobs[0].request
+        self.root.destroy()
+        self.root = tk.Tk()
+        self.app = Application(self.root)
+        job, = self.app.downloads.jobs
+        self.assertEqual(job.request, original)
+        self.assertEqual(job.state, "cancelled")
+        self.app.table.selection_set(job.id)
+        with patch.object(self.app.downloads, "launch_pending"):
+            self.app.resume_selected()
+        self.assertEqual(job.state, "pending")
+        self.app.cancel_selected()
+        self.app.remove_selected()
+        self.app.restore_downloads()
+        self.assertFalse(self.app.downloads.jobs)
 
 
 if __name__ == "__main__":

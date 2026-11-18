@@ -28,8 +28,11 @@ class DownloadRequest:
     start: float | None = None
     end: float | None = None
     skip_existing: bool = True
+    resume_id: str | None = None
 
     def validate(self):
+        if self.resume_id is not None and not re.fullmatch(r"[0-9a-f]{32}", self.resume_id):
+            raise ValueError("再開用のキューIDが不正です。")
         parsed = urlsplit(self.url)
         if parsed.scheme not in ("https", "http") or not parsed.hostname:
             raise ValueError("http / https の動画URLを入力してください。")
@@ -123,8 +126,12 @@ def run_download(request: DownloadRequest, emit) -> dict:
 
 
 def _download_new(request, root, emit):
-    folder = root / (time.strftime("clip-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
-    folder.mkdir()
+    if request.resume_id and request.start is None:
+        folder = root / f"clip-{request.resume_id}"
+        folder.mkdir(exist_ok=True)
+    else:
+        folder = root / (time.strftime("clip-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
+        folder.mkdir()
     emit({"type": "folder", "path": str(folder)})
     last = 0.0
 

@@ -18,6 +18,7 @@ settings.local.json
 client_secret*.json
 oauth-client*.json
 youtube-token.dat
+download-queue.db*
 *.log
 *.mp4
 *.mkv

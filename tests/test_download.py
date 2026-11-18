@@ -101,6 +101,42 @@ class LocalDownloadTests(unittest.TestCase):
         self.assertNotEqual(fresh["output"], first["output"])
         self.assertTrue(Path(fresh["output"]).exists())
 
+    def test_resume_uses_partial_file_and_http_range(self):
+        media = (self.root / "sample.mp4").read_bytes()
+        offsets = []
+
+        class RangeHandler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                header = self.headers.get("Range")
+                offset = int(header.split("=")[1].split("-")[0]) if header else 0
+                offsets.append(offset)
+                self.send_response(206 if offset else 200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(len(media) - offset))
+                if offset:
+                    self.send_header("Content-Range", f"bytes {offset}-{len(media)-1}/{len(media)}")
+                self.end_headers()
+                self.wfile.write(media[offset:])
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                request = DownloadRequest(f"http://127.0.0.1:{server.server_port}/sample.mp4",
+                                          str(self.root / "resume"), resume_id="a" * 32)
+                folder = Path(request.directory) / f"clip-{request.resume_id}"
+                folder.mkdir(parents=True)
+                (folder / "sample [sample].mp4.part").write_bytes(media[:8192])
+                result = run_download(request, lambda _: None)
+                self.assertIn(8192, offsets)
+                self.assertEqual(Path(result["output"]).read_bytes(), media)
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_parallel_duplicate_workers(self):
         downloads = DownloadQueue(limit=2)
         request = DownloadRequest(self.url, str(self.root / "parallel"))

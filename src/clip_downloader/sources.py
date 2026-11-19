@@ -53,7 +53,7 @@ def source_candidates(description, own_id):
     return list(rows.values())
 
 
-def fetch_sources(video_url):
+def fetch_video_metadata(video_url):
     own_id = video_id_from_url(video_url)
     if not own_id:
         raise ValueError('YouTubeの単体動画URLを指定してください。')
@@ -62,7 +62,13 @@ def fetch_sources(video_url):
                'ignore_no_formats_error': True, 'js_runtimes': {'deno': {'path': deno_path()}}}
     with yt_dlp.YoutubeDL(options) as downloader:
         info = downloader.extract_info(f'https://www.youtube.com/watch?v={own_id}', download=False)
-    description = (info or {}).get('description') or ''
+    return info or {}
+
+
+def fetch_sources(video_url):
+    info = fetch_video_metadata(video_url)
+    own_id = video_id_from_url(video_url)
+    description = info.get('description') or ''
     return description, source_candidates(description, own_id)
 
 

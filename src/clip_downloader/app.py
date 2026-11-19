@@ -21,6 +21,7 @@ from clip_downloader.analysis_ui import AnalysisPanel
 from clip_downloader.download import DownloadRequest, deno_path, parse_time
 from clip_downloader.jobs import DownloadQueue
 from clip_downloader.library import DownloadLibrary
+from clip_downloader.research import ResearchTab
 from clip_downloader.search import VideoSearch
 from clip_downloader.youtube_tab import YouTubeTab
 
@@ -189,6 +190,8 @@ class Application:
             row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.search = VideoSearch(self.notebook, self.add_search_urls, self.queue_search_urls)
         self.notebook.insert(0, self.search.frame)
+        self.research = ResearchTab(self.notebook, self.add_search_urls, self.queue_search_urls)
+        self.notebook.insert(1, self.research.frame)
         self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
                                   self.save_settings, self.add_search_urls, self.queue_search_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
@@ -446,6 +449,7 @@ class Application:
         self.analysis_history.poll()
         self.analysis.poll()
         self.search.poll()
+        self.research.poll()
         self.youtube.poll()
         self.library.poll()
         self.downloads.poll(self.handle_event)

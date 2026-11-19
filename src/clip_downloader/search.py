@@ -9,6 +9,7 @@ import urllib.request
 import webbrowser
 from dataclasses import dataclass
 from tkinter import StringVar, messagebox, ttk
+from urllib.parse import urlencode
 
 import yt_dlp
 from PIL import Image, ImageTk
@@ -41,7 +42,7 @@ class SearchResult:
         return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
 
 
-def search_videos(query, limit=20):
+def search_videos(query, limit=20, *, newest=False, popularity=False):
     query = query.strip()
     if not query or len(query) > 200:
         raise ValueError("検索キーワードを1〜200文字で入力してください。")
@@ -51,7 +52,10 @@ def search_videos(query, limit=20):
                "skip_download": True, "cachedir": False, "socket_timeout": 12,
                "retries": 1, "extractor_retries": 1, "playlistend": limit}
     with yt_dlp.YoutubeDL(options) as downloader:
-        info = downloader.extract_info(f"ytsearch{limit}:{query}", download=False)
+        target = ("https://www.youtube.com/results?" + urlencode(
+            {"search_query": query, "sp": "CAMSAhAB" if popularity else "CAISAhAB"})
+            if newest or popularity else f"ytsearch{limit}:{query}")
+        info = downloader.extract_info(target, download=False)
     rows = {}
     for entry in (info or {}).get("entries") or []:
         if not isinstance(entry, dict):

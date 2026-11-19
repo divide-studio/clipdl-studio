@@ -1,5 +1,7 @@
+import tempfile
 import tkinter as tk
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +12,9 @@ from clip_downloader.sources import SourceDialog
 
 class VideoMenuTests(unittest.TestCase):
     def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch("clip_downloader.app.settings_file",
+                                return_value=Path(folder) / "settings.json"))
         self.root = tk.Tk()
         self.app = Application(self.root)
         self.search = self.app.search

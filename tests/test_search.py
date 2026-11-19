@@ -1,7 +1,9 @@
+import tempfile
 import threading
 import time
 import tkinter as tk
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
@@ -45,6 +47,9 @@ class SearchTests(unittest.TestCase):
 
 class SearchGuiTests(unittest.TestCase):
     def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch("clip_downloader.app.settings_file",
+                                return_value=Path(folder) / "settings.json"))
         self.root = tk.Tk()
         self.app = Application(self.root)
         self.search = self.app.search

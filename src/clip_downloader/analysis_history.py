@@ -188,6 +188,7 @@ class AnalysisHistory:
         self.events = queue.SimpleQueue()
         self.scanning = False
         self.opening = False
+        self.action_status = None
         self.revision = 0
         self.dirty = True
         self.status = StringVar(value='保存済みの解析結果を再読み込みできます。')
@@ -229,11 +230,6 @@ class AnalysisHistory:
         self.table.bind('<Return>', lambda _: self.open_selected())
         self.table.bind('<<TreeviewSelect>>', lambda _: self.sync_review_report())
         self.menu = Menu(self.table, tearoff=False)
-        for label, command in (('Codexで日本語チェック・修正', self.review_selected),
-                               ('Studioで開く', self.open_selected),
-                               ('修正結果を開く', self.open_review_report),
-                               ('結果フォルダを開く', self.open_folder)):
-            self.menu.add_command(label=label, command=command)
         self.table.bind('<Button-3>', self.context_menu)
         ttk.Label(self.frame, textvariable=self.status, wraplength=860).grid(row=3, column=0, sticky='w', pady=8)
         connection = ttk.Frame(self.frame)
@@ -298,9 +294,32 @@ class AnalysisHistory:
         self.table.focus(iid)
         self.table.focus_set()
         self.sync_review_report()
-        for index in (0, 1):
-            self.menu.entryconfigure(index, state='disabled' if self.reviewing or self.opening else 'normal')
-        self.menu.entryconfigure(2, state='normal' if self.review_report else 'disabled')
+        return self.show_result_menu(event, self.rows[iid], self.status)
+
+    def completed_menu(self, event, path, status):
+        try:
+            path = Path(path)
+            for package in sorted((path.parent / 'studio').glob('*/studio-package.json')):
+                if (package.parent / 'job.json').is_file():
+                    path = package
+                    break
+            row = read_record(path)
+            row.update(review_summary(path))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            status.set(f'解析結果を開けません: {error}')
+            return
+        return self.show_result_menu(event, row, status)
+
+    def show_result_menu(self, event, row, status):
+        busy = self.opening or self.reviewing
+        self.menu.delete(0, 'end')
+        for label, command, enabled in (
+            ('Codexで日本語チェック・修正', lambda: self.review_selected(row, status), not busy),
+            ('Studioで開く', lambda: self.open_selected(row, status), not busy),
+            ('修正結果を開く', lambda: self.open_review_report(row, status), bool(row.get('review_report'))),
+            ('結果フォルダを開く', lambda: self.open_folder(row, status), True),
+        ):
+            self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -311,17 +330,23 @@ class AnalysisHistory:
         selection = self.table.selection()
         return self.rows.get(selection[0]) if selection else None
 
-    def open_selected(self):
-        row = self.selected()
+    def action_message(self, text):
+        self.status.set(text)
+        if self.action_status is not None and self.action_status is not self.status:
+            self.action_status.set(text)
+
+    def open_selected(self, row=None, status=None):
+        row = row or self.selected()
         if not row or self.opening or self.reviewing:
             return
         if not Path(row['source_file']).is_file():
-            self.status.set('元動画が見つかりません。動画を元の場所に戻してから開いてください。')
+            (status or self.status).set('元動画が見つかりません。動画を元の場所に戻してから開いてください。')
             return
+        self.action_status = status
         self.opening = True
         self.open_button.configure(state='disabled')
         self.review_button.configure(state='disabled')
-        self.status.set('Studioデータを準備中…（初回は動画・素材のコピーと音声抽出を行います）')
+        self.action_message('Studioデータを準備中…（初回は動画・素材のコピーと音声抽出を行います）')
         studio = self.studio_location.get().strip()
         def work():
             try:
@@ -330,14 +355,15 @@ class AnalysisHistory:
                 self.events.put(('open', None, str(error)))
         threading.Thread(target=work, daemon=True).start()
 
-    def review_selected(self):
-        row = self.selected()
+    def review_selected(self, row=None, status=None):
+        row = row or self.selected()
         if not row or self.opening or self.reviewing:
             return
+        self.action_status = status
         self.reviewing = True
         self.open_button.configure(state='disabled')
         self.review_button.configure(state='disabled')
-        self.status.set('Codexで日本語チェックを開始します。処理中は対象字幕の編集を控えてください。')
+        self.action_message('Codexで日本語チェックを開始します。処理中は対象字幕の編集を控えてください。')
         studio = self.studio_location.get().strip()
 
         def work():
@@ -349,20 +375,21 @@ class AnalysisHistory:
                 self.events.put(('review_done', row['path'], None, str(error)))
         threading.Thread(target=work, daemon=True).start()
 
-    def open_review_report(self):
-        if self.review_report:
+    def open_review_report(self, row=None, status=None):
+        report = row.get('review_report') if row else self.review_report
+        if report:
             try:
-                os.startfile(self.review_report)
+                os.startfile(report)
             except OSError as error:
-                self.status.set(str(error))
+                (status or self.status).set(str(error))
 
-    def open_folder(self):
-        row = self.selected()
+    def open_folder(self, row=None, status=None):
+        row = row or self.selected()
         if row:
             try:
                 os.startfile(str(Path(row['path']).parent))
             except OSError as error:
-                self.status.set(str(error))
+                (status or self.status).set(str(error))
 
     def poll(self):
         while True:
@@ -371,14 +398,14 @@ class AnalysisHistory:
             except queue.Empty:
                 break
             if event[0] == 'review_progress':
-                self.status.set(event[1])
+                self.action_message(event[1])
             elif event[0] == 'review_done':
                 _, reviewed_path, result, error = event
                 self.reviewing = False
                 self.open_button.configure(state='normal')
                 self.review_button.configure(state='normal')
                 if error:
-                    self.status.set(error)
+                    self.action_message(error)
                 else:
                     for iid, row in self.rows.items():
                         if row['path'] == reviewed_path:
@@ -388,8 +415,9 @@ class AnalysisHistory:
                     # Discard any scan started before this review completed.
                     self.revision += 1
                     self.sync_review_report()
-                    self.status.set(f"日本語チェック完了：修正 {result['fixed']}件・要確認 {result['checks']}件。"
+                    self.action_message(f"日本語チェック完了：修正 {result['fixed']}件・要確認 {result['checks']}件。"
                                     '「修正結果」で確認できます。Studioを開いている場合は再読み込みしてください。')
+                self.action_status = None
             elif event[0] == 'scan':
                 _, revision, rows, skipped, error = event
                 self.scanning = False
@@ -412,9 +440,10 @@ class AnalysisHistory:
                 self.open_button.configure(state='normal')
                 self.review_button.configure(state='normal')
                 if error:
-                    self.status.set(error)
+                    self.action_message(error)
                 else:
                     opened = webbrowser.open(url)
-                    self.status.set('Studioで解析を開きました。' if opened else f'ブラウザで開いてください: {url}')
+                    self.action_message('Studioで解析を開きました。' if opened else f'ブラウザで開いてください: {url}')
+                self.action_status = None
         if self.visible and self.dirty and not self.scanning:
             self.scan()

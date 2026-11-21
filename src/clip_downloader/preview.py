@@ -1,13 +1,20 @@
 """Loopback-only video preview and range selection for the embedded player."""
 import html
 import json
+import math
+import os
 import queue
 import re
 import secrets
+import sqlite3
+import tempfile
 import threading
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from clip_downloader.caption_editor import CONTROLS, SCRIPT
+from clip_downloader.captions import caption_sources, caption_track, import_rows
 from clip_downloader.local_clip import LocalClipRequest
 
 PAGE = r'''<!doctype html><html lang="ja"><meta charset="utf-8"><title>範囲クリップ</title>
@@ -25,7 +32,10 @@ input{width:110px;padding:8px 6px;font-variant-numeric:tabular-nums}
 #toggle{min-width:60px}.actions{justify-content:flex-end;margin-top:12px}
 #status{min-height:2em}h1{font-size:20px}
 </style>
-<h1>__TITLE__</h1><video id="video" controls preload="metadata" src="media"></video>
+<header style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+<h1>__TITLE__</h1><label>表示倍率 <select id="zoom" style="font:inherit">
+<option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option>
+</select></label></header><div id="draft" data-state="__DRAFT__" role="status"></div><video id="video" controls preload="metadata" src="media"></video>
 <div class="control-row">
  <div class="time-fields">
   <div class="time-field"><label for="start">開始</label><input id="start" value="00:00:00.0"><button id="markStart">ここから</button></div>
@@ -36,11 +46,30 @@ input{width:110px;padding:8px 6px;font-variant-numeric:tabular-nums}
 <div class="actions"><button id="range">選択範囲を再生</button><button id="export">切り出し開始</button></div>
 <div class="actions"><button id="addRange">区間を追加</button><button id="updateRange" disabled>選択区間を更新</button></div>
 <p id="summary">登録区間なし：開始・終了の1区間を出力します。</p><ol id="ranges"></ol>
+__CAPTION_CONTROLS__
 <p id="status" role="status"></p><p>時刻はこのファイルの先頭から。元動画は残ります。切り出しの進捗・停止はアプリのキューで確認できます。</p>
 <script>
 const v=document.getElementById('video'),s=document.getElementById('start'),e=document.getElementById('end'),status=document.getElementById('status'),go=document.getElementById('export');
-let stopAt=null, ranges=[], selected=-1;
-function renderRanges(){
+const draft=document.getElementById('draft'),zoom=document.getElementById('zoom');
+const initial=JSON.parse(draft.dataset.state);
+let {revision,ranges,selected}=initial;
+let stopAt=null;
+function applyZoom(){document.documentElement.style.zoom=zoom.value}
+function saveDraft(){
+ try{
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST','draft',false);
+  xhr.setRequestHeader('Content-Type','application/json');
+  xhr.send(JSON.stringify({revision,ranges,selected,start:s.value,end:e.value,zoom:zoom.value,captions:track}));
+  if(xhr.status!==200)throw Error(xhr.responseText?JSON.parse(xhr.responseText).error:'アプリとの接続を確認してください。');
+  revision=JSON.parse(xhr.responseText).revision;
+  draft.textContent='';
+ }catch(err){draft.textContent='下書きを保存できませんでした。'+err.message}
+}
+zoom.onchange=()=>{applyZoom();saveDraft()};
+s.oninput=e.oninput=saveDraft;
+
+function renderRanges(save=true){
  const list=document.getElementById('ranges');list.replaceChildren();
  ranges.forEach(([a,b],i)=>{
   const row=document.createElement('li');row.style.marginBottom='8px';
@@ -54,6 +83,7 @@ function renderRanges(){
  });
  document.getElementById('updateRange').disabled=selected<0;
  document.getElementById('summary').textContent=ranges.length?`${ranges.length}区間 / 合計 ${fmt(ranges.reduce((t,[a,b])=>t+b-a,0))}：上から順に結合します。未登録の入力値は出力に含みません。`:'登録区間なし：開始・終了の1区間を出力します。';
+ if(save)saveDraft();
  go.textContent=ranges.length?'登録区間を結合して切り出し':'切り出し開始';
 }
 function moveRange(i,d){[ranges[i],ranges[i+d]]=[ranges[i+d],ranges[i]];selected=i+d; s.value=fmt(ranges[selected][0]);e.value=fmt(ranges[selected][1]);renderRanges()}
@@ -62,7 +92,15 @@ document.getElementById('updateRange').onclick=()=>{try{if(selected<0)return;ran
 function fmt(t){let n=Math.round(t*10);return `${String(Math.floor(n/36000)).padStart(2,'0')}:${String(Math.floor(n/600)%60).padStart(2,'0')}:${String(Math.floor(n/10)%60).padStart(2,'0')}.${n%10}`}
 function parse(t){if(!/^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$/.test(t.trim()))throw Error('時刻は時:分:秒または秒数で入力してください。');let a=t.trim().split(':').map(Number);if(a.slice(1).some(x=>x>=60))throw Error('分・秒は60未満にしてください。');return a.reduce((x,y)=>x*60+y,0)}
 function bounds(){let a=parse(s.value),b=parse(e.value);if(!Number.isFinite(v.duration)||a<0||b<=a||b>v.duration+.05)throw Error('開始・終了が動画の範囲内か確認してください。');return [a,b]}
-v.addEventListener('loadedmetadata',()=>{e.value=fmt(Math.min(30,v.duration))});
+if(revision){
+ s.value=initial.start;e.value=initial.end;zoom.value=initial.zoom;applyZoom();
+ draft.textContent='編集中の区間を復元しました。';
+}
+renderRanges(false);
+v.addEventListener('loadedmetadata',()=>{
+ if(!revision)e.value=fmt(Math.min(30,v.duration));
+ if(selected>=0)v.currentTime=ranges[selected][0];
+});
 v.addEventListener('timeupdate',()=>{document.getElementById('clock').textContent=fmt(v.currentTime);if(stopAt!==null&&v.currentTime>=stopAt){v.pause();stopAt=null}});
 v.addEventListener('error',()=>{status.textContent='この形式を内蔵プレーヤーで再生できません。一覧の右クリックから「時刻入力でクリップ」をお試しください。'});
 const toggle=document.getElementById('toggle');
@@ -71,17 +109,21 @@ v.addEventListener('play',syncToggle);v.addEventListener('pause',syncToggle);v.a
 toggle.onclick=async()=>{try{if(v.paused){await v.play()}else{v.pause()}}catch(err){status.textContent=err.message}};
 document.getElementById('back').onclick=()=>{stopAt=null;v.currentTime=Math.max(0,v.currentTime-5)};
 document.getElementById('forward').onclick=()=>{stopAt=null;v.currentTime=Math.min(v.duration,v.currentTime+5)};
-document.getElementById('markStart').onclick=()=>{s.value=fmt(v.currentTime)};
-document.getElementById('markEnd').onclick=()=>{e.value=fmt(v.currentTime)};
+document.getElementById('markStart').onclick=()=>{s.value=fmt(v.currentTime);saveDraft()};
+document.getElementById('markEnd').onclick=()=>{e.value=fmt(v.currentTime);saveDraft()};
 document.getElementById('range').onclick=async()=>{try{let [a,b]=bounds();stopAt=b;v.currentTime=a;await v.play()}catch(err){status.textContent=err.message}};
-go.onclick=async()=>{try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals})});let data=await r.json();if(!r.ok)throw Error(data.error);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。アプリのキューで進捗を確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
+go.onclick=async()=>{try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track})});let data=await r.json();if(!r.ok)throw Error(data.error);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。アプリのキューで進捗を確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
+__CAPTION_SCRIPT__
 </script></html>'''
 
 
 class PreviewServer:
-    def __init__(self):
+    def __init__(self, draft_db=None):
+        self.draft_db = draft_db or (Path(os.environ.get('LOCALAPPDATA', Path.home()))
+                                     / 'ClipDownloader' / 'clip-drafts.db')
         self.sources = {}
         self.results = {}
+        self.preview_folder = tempfile.TemporaryDirectory(prefix='clip-preview-')
         self.pending = queue.SimpleQueue()
         owner = self
 
@@ -109,11 +151,44 @@ class PreviewServer:
                 if record is None:
                     self.send_error(404)
                     return
+                if action == 'analyses':
+                    try:
+                        options = caption_sources(record['path'])
+                        record['analyses'] = {secrets.token_hex(12): option for option in options}
+                        self.reply(200, [{'id': key, 'name': name}
+                                         for key, (name, _) in record['analyses'].items()])
+                    except OSError as error:
+                        self.reply(400, {'error': str(error)})
+                    return
+                if action.startswith('analysis/'):
+                    try:
+                        _, path = record['analyses'][action[9:]]
+                        self.reply(200, import_rows(path))
+                    except (AttributeError, KeyError, ValueError, TypeError, OSError) as error:
+                        self.reply(400, {'error': str(error)})
+                    return
                 if action.startswith('result/'):
+                    job = record['previews'].get(action[7:])
+                    if job is not None:
+                        if job.state == 'done':
+                            self.reply(200, {'media': 'render/'+action[7:]})
+                        elif job.state in ('error', 'cancelled'):
+                            self.reply(400, {'error': job.progress})
+                        else:
+                            self.reply(200, {'progress': job.progress})
+                        return
                     self.reply(200, owner.results.get(action[7:], {'error': '受付が見つかりません。'}))
                     return
                 if not action:
-                    body = PAGE.replace('__TITLE__', html.escape(record['title'])).encode()
+                    try:
+                        draft = owner.load_draft(record['draft_key'])
+                    except (OSError, sqlite3.Error) as error:
+                        self.send_error(500, explain=html.escape(str(error)))
+                        return
+                    template = PAGE.replace('__CAPTION_CONTROLS__', CONTROLS).replace('__CAPTION_SCRIPT__', SCRIPT)
+                    values = {'__TITLE__': html.escape(record['title']),
+                              '__DRAFT__': html.escape(json.dumps(draft, ensure_ascii=False))}
+                    body = re.sub(r'__TITLE__|__DRAFT__', lambda m: values[m[0]], template).encode()
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/html; charset=utf-8')
                     self.send_header('Content-Length', str(len(body)))
@@ -121,11 +196,18 @@ class PreviewServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                if action != 'media':
+                media = record['path']
+                if action.startswith('render/'):
+                    job = record['previews'].get(action[7:])
+                    if job is None or job.state != 'done':
+                        self.send_error(404)
+                        return
+                    media = job.terminal['result']['output']
+                elif action != 'media':
                     self.send_error(404)
                     return
                 try:
-                    with Path(record['path']).open('rb') as file:
+                    with Path(media).open('rb') as file:
                         size = file.seek(0, 2)
                         start, end = 0, size-1
                         range_header = self.headers.get('Range')
@@ -161,38 +243,87 @@ class PreviewServer:
             def do_POST(self):
                 record, action = self.source()
                 origin = self.headers.get('Origin')
-                if record is None or action != 'clip' or origin not in (None, owner.origin):
+                if record is None or action not in ('clip', 'draft', 'preview') or origin not in (None, owner.origin):
                     self.send_error(403)
                     return
                 try:
                     size = int(self.headers.get('Content-Length', '0'))
-                    if not 0 < size <= 16384 or self.headers.get('Content-Type') != 'application/json':
+                    if not 0 < size <= 8 * 1024 * 1024 or self.headers.get('Content-Type') != 'application/json':
                         raise ValueError('不正なリクエストです。')
                     data = json.loads(self.rfile.read(size))
+                    if action == 'draft':
+                        revision = owner.save_draft(record['draft_key'], data)
+                        if revision is None:
+                            self.reply(409, {'error': '別の画面で更新されています。動画を開き直してください。'})
+                        else:
+                            self.reply(200, {'revision': revision})
+                        return
                     pairs = data.get('ranges', [[data.get('start'), data.get('end')]])
                     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
                         raise ValueError('区間は1〜100件で指定してください。')
                     if any(not isinstance(pair, list) or len(pair) != 2 for pair in pairs):
                         raise ValueError('各区間の開始・終了を指定してください。')
                     ranges = tuple((float(a), float(b)) for a, b in pairs)
-                    request = LocalClipRequest(record['path'], record['directory'], *ranges[0],
-                                               record['title'], record['source_url'], ranges)
+                    directory = owner.preview_folder.name if action == 'preview' else record['directory']
+                    request = LocalClipRequest(record['path'], directory, *ranges[0],
+                                               record['title'], record['source_url'], ranges, data.get('captions'))
                     request.validate()
-                except (ValueError, TypeError, KeyError, AttributeError, OSError) as error:
+                except (ValueError, TypeError, KeyError, AttributeError, OSError, sqlite3.Error) as error:
                     self.reply(400, {'error': str(error)})
                     return
                 key = secrets.token_urlsafe(18)
                 owner.results[key] = {'done': False}
-                owner.pending.put((key, request))
+                owner.pending.put((key, request, record if action == 'preview' else None))
                 self.reply(202, {'id': key})
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.origin = f'http://127.0.0.1:{self.server.server_port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def load_draft(self, key):
+        empty = {'revision': 0, 'ranges': [], 'selected': -1}
+        if not self.draft_db.exists():
+            return empty
+        with closing(sqlite3.connect(self.draft_db)) as db:
+            self.prepare_drafts(db)
+            row = db.execute('SELECT revision, state FROM drafts WHERE source=?', (key,)).fetchone()
+        return dict(json.loads(row[1]), revision=row[0]) if row else empty
+
+    @staticmethod
+    def prepare_drafts(db):
+        db.execute('CREATE TABLE IF NOT EXISTS drafts '
+                   '(source TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)')
+
+    def save_draft(self, key, data):
+        ranges, selected, revision = data['ranges'], data['selected'], data['revision']
+        if (not isinstance(ranges, list) or len(ranges) > 100
+                or any(not isinstance(pair, list) or len(pair) != 2
+                       or not all(type(x) in (int, float) and math.isfinite(x) for x in pair)
+                       or not 0 <= pair[0] < pair[1] for pair in ranges)
+                or type(selected) is not int or not -1 <= selected < len(ranges)
+                or type(revision) is not int or revision < 0
+                or any(not isinstance(data[k], str) or len(data[k]) > 128 for k in ('start', 'end'))
+                or data['zoom'] not in ('75%', '100%', '125%', '150%', '200%')):
+            raise ValueError('下書きの形式を確認してください。')
+        fields = {k: data[k] for k in ('ranges', 'selected', 'start', 'end', 'zoom')}
+        if 'captions' in data:
+            fields['captions'] = caption_track(data['captions'])
+        state = json.dumps(fields, ensure_ascii=False)
+        self.draft_db.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.draft_db)) as db, db:
+            self.prepare_drafts(db)
+            if revision == 0:
+                cursor = db.execute('INSERT OR IGNORE INTO drafts VALUES (?, 1, ?)', (key, state))
+            else:
+                cursor = db.execute('UPDATE drafts SET revision=revision+1, state=? '
+                                    'WHERE source=? AND revision=?', (state, key, revision))
+            return revision + 1 if cursor.rowcount else None
+
     def add(self, path, directory, record):
         key = secrets.token_urlsafe(24)
-        self.sources[key] = {'path': str(path), 'directory': directory,
+        stat = path.stat()
+        draft_key = json.dumps([os.path.normcase(str(path.resolve())), stat.st_size, stat.st_mtime_ns])
+        self.sources[key] = {'draft_key': draft_key, 'path': str(path), 'previews': {}, 'analyses': {}, 'directory': directory,
                              'title': str(record.get('title') or path.stem),
                              'source_url': record.get('source_url', '')}
         return f'{self.origin}/{key}/'
@@ -200,11 +331,23 @@ class PreviewServer:
     def poll(self, submit):
         while True:
             try:
-                key, request = self.pending.get_nowait()
+                key, request, *preview = self.pending.get_nowait()
             except queue.Empty:
                 return
             try:
-                submit(request)
+                job = submit(request)
+                if preview and preview[0] is not None:
+                    renders = preview[0]['previews']
+                    for old_key, old_job in list(renders.items()):
+                        if old_job.state == 'done':
+                            output = Path(old_job.terminal['result']['output'])
+                            if output.is_relative_to(self.preview_folder.name):
+                                try:
+                                    output.unlink(missing_ok=True)
+                                except OSError:
+                                    continue
+                            del renders[old_key]
+                    renders[key] = job
                 self.results[key] = {'done': True}
             except (ValueError, OSError) as error:
                 self.results[key] = {'error': str(error)}
@@ -212,3 +355,4 @@ class PreviewServer:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+        self.preview_folder.cleanup()

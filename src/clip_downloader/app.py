@@ -123,7 +123,7 @@ class Application:
         self.notebook.pack(fill="both", expand=True)
         frame = ttk.Frame(self.notebook, padding=18)
         self.download_frame = frame
-        self.notebook.add(frame, text="ダウンロード")
+        self.notebook.add(frame, text="ダウンロード・範囲書き出し")
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(7, weight=1)
         ttk.Label(frame, text="Clip Downloader", font=("Segoe UI", 20)).grid(
@@ -198,6 +198,7 @@ class Application:
                                        lambda record: self.analysis.open(record))
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
         self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings)
+        self.analysis.bind_result_menu(self.analysis_history.completed_menu)
         appearance = ttk.Frame(self.notebook, padding=18)
         self.notebook.add(appearance, text="設定")
         ttk.Label(appearance, text="文字サイズ（ポイント）").grid(row=0, column=0, sticky="w")
@@ -290,6 +291,7 @@ class Application:
         self.refresh_row(job)
         self.downloads.launch_pending()
         self.notebook.select(self.download_frame)
+        return job
 
     def tab_changed(self, _event=None):
         if self.analysis_history.visible:

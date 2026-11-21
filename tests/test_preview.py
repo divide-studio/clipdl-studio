@@ -1,4 +1,6 @@
+import html
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,40 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_reopen_range_draft_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source.mp4'
+            source.touch()
+            db = root / 'drafts.db'
+            state = {'ranges': [[5, 8], [1, 2]], 'selected': 1, 'start': '1.2',
+                     'end': '2', 'zoom': '150%', 'revision': 0}
+            server = PreviewServer(db)
+            try:
+                url = server.add(source, directory, {})
+                request = Request(url+'draft', data=json.dumps(state).encode(),
+                                  headers={'Content-Type': 'application/json'})
+                with urlopen(request, timeout=5) as response:
+                    self.assertEqual(json.load(response)['revision'], 1)
+                with self.assertRaises(HTTPError) as conflict:
+                    urlopen(request, timeout=5)
+                self.assertEqual(conflict.exception.code, 409)
+            finally:
+                server.close()
+            server = PreviewServer(db)
+            try:
+                other = root / 'other.mp4'
+                other.touch()
+                for path, revision in [(source, 1), (other, 0)]:
+                    with urlopen(server.add(path, directory, {}), timeout=5) as response:
+                        page = response.read().decode()
+                    stored = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
+                    self.assertEqual(stored['revision'], revision)
+                    if path == source:
+                        self.assertEqual(stored, dict(state, revision=1))
+            finally:
+                server.close()
+
     def test_range_auth_and_queue(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / '日本語.mp4'

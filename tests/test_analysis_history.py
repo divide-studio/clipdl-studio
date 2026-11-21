@@ -15,6 +15,7 @@ from clip_downloader.analysis_history import (
     scan_history,
     wsl_path,
 )
+from clip_downloader.analysis_ui import AnalysisPanel
 
 
 def fixture(root, name='result'):
@@ -156,6 +157,38 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(rows[0]['review_report'], saved)
             report('20261111-003', True, [])
             self.assertEqual(scan_history(directory)[0][0]['review_status'], 'チェック済み')
+
+    def test_queue_menu_targets_only_the_clicked_completed_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = fixture(Path(directory))
+            root = tk.Tk()
+            try:
+                root.geometry('1000x700')
+                book = ttk.Notebook(root)
+                book.pack(fill='both', expand=True)
+                panel = AnalysisPanel(book, {}, lambda: True)
+                history = AnalysisHistory(book, tk.StringVar(value=directory))
+                panel.bind_result_menu(history.completed_menu)
+                for iid, state in [('1', 'running'), ('2', 'done')]:
+                    panel.queue.jobs.append(SimpleNamespace(
+                        id=iid, state=state, terminal={'result': {'output': str(path)}}))
+                    panel.table.insert('', 'end', iid=iid)
+                panel.table.selection_set('1')
+                root.update()
+                with patch.object(history.menu, 'tk_popup') as popup:
+                    for iid in ('1', '2'):
+                        x, y, _, height = panel.table.bbox(iid)
+                        panel.table.event_generate('<Button-3>', x=x+5, y=y+height//2)
+                        if iid == '1':
+                            popup.assert_not_called()
+                    popup.assert_called_once()
+                self.assertEqual(panel.table.selection(), ('2',))
+                self.assertEqual(history.menu.entrycget(2, 'state'), 'disabled')
+                with patch('clip_downloader.analysis_history.os.startfile') as opener:
+                    history.menu.invoke(3)
+                    opener.assert_called_once_with(str(path.parent))
+            finally:
+                root.destroy()
 
     def test_context_menu_selects_clicked_row_and_restores_its_report(self):
         with tempfile.TemporaryDirectory() as directory:

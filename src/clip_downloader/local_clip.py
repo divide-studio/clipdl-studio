@@ -12,6 +12,8 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
+from clip_downloader.captions import caption_track, write_ass
+
 
 @dataclass(frozen=True)
 class LocalClipRequest:
@@ -23,11 +25,14 @@ class LocalClipRequest:
     source_url: str = ""
     ranges: tuple[tuple[float, float], ...] = ()
 
+    captions: dict | None = None
+
     @property
     def intervals(self):
         return self.ranges or ((self.start, self.end),)
 
     def validate(self):
+        caption_track(self.captions)
         source = Path(self.url)
         if not source.is_absolute() or not source.is_file() or source.suffix.lower() != ".mp4":
             raise ValueError("切り出し元のMP4が見つかりません。")
@@ -72,9 +77,9 @@ def run_local_clip(request, emit):
     temporary = folder / "rendering.part.mp4"
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
-    def render(command, log, offset, scale=1):
+    def render(command, log, offset, scale=1, cwd=None):
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True,
-                              encoding="utf-8", errors="replace", creationflags=flags) as process:
+                              encoding="utf-8", errors="replace", creationflags=flags, cwd=cwd) as process:
             for line in process.stdout:
                 if line.startswith("out_time_us="):
                     try:
@@ -99,9 +104,11 @@ def run_local_clip(request, emit):
                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                                   "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                                   "-c:a", "aac" if len(intervals) == 1 else "pcm_s16le"]
+                if write_ass(Path(work) / 'captions.ass', request.captions, start, end):
+                    command += ["-vf", "ass=captions.ass"]
                 if len(intervals) == 1:
                     command += ["-b:a", "192k", "-movflags", "+faststart"]
-                render(command + progress + [str(part)], log, elapsed)
+                render(command + progress + [str(part)], log, elapsed, cwd=work)
                 elapsed += end-start
                 parts.append(part)
             if len(parts) > 1:
@@ -120,6 +127,8 @@ def run_local_clip(request, emit):
                   "requested_ranges": [list(pair) for pair in intervals], "output": str(output),
                   "output_size": output.stat().st_size,
                   "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if request.captions:
+            result["captions"] = request.captions
         (folder / "clip.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         return result
     finally:

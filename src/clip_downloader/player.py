@@ -1,6 +1,7 @@
 """Dedicated native WebView2 window, isolated from Tk's UI event loop."""
 import multiprocessing as mp
 import queue
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -39,6 +40,27 @@ def player_worker(url, events, closing, smoke=False):
                         played = window.evaluate_js("document.getElementById('video').currentTime > 0.7")
                         if not played:
                             raise RuntimeError("動画の再生が進みませんでした。")
+                        saved = window.evaluate_js("""
+                            document.getElementById('addRange').click();
+                            zoom.value='150%'; zoom.dispatchEvent(new Event('change'));
+                            revision === 3 && ranges.length === 1 &&
+                                parseFloat(getComputedStyle(document.documentElement).zoom) === 1.5
+                        """)
+                        if not saved:
+                            raise RuntimeError("区間保存または表示倍率を確認できませんでした。")
+                        captions_saved = window.evaluate_js("""
+                            el('newCue').click();
+                            el('ja').value='字幕';el('ja').dispatchEvent(new Event('input'));
+                            el('en').value='Captions';el('en').dispatchEvent(new Event('input'));
+                            const restored=new XMLHttpRequest();
+                            restored.open('GET',location.href,false);restored.send();
+                            const page=new DOMParser().parseFromString(restored.responseText,'text/html');
+                            const savedTrack=JSON.parse(page.querySelector('#draft').dataset.state).captions;
+                            savedTrack.mode==='both' && savedTrack.rows[0].ja==='字幕' &&
+                                savedTrack.rows[0].en==='Captions'
+                        """)
+                        if not captions_saved:
+                            raise RuntimeError("日英字幕の編集と復元を確認できませんでした。")
                         events.put(("verified", "再生・シーク・範囲指定を確認"))
                         break
                     events.put(("ready", ""))
@@ -91,7 +113,8 @@ class EmbeddedPlayer:
 
 def smoke_player(path):
     from clip_downloader.preview import PreviewServer
-    server = PreviewServer()
+    temp = tempfile.TemporaryDirectory()
+    server = PreviewServer(Path(temp.name) / "drafts.db")
     player = EmbeddedPlayer(server.add(Path(path), str(Path(path).parent), {}), smoke=True)
     verified = False
     try:
@@ -109,3 +132,4 @@ def smoke_player(path):
     finally:
         player.close()
         server.close()
+        temp.cleanup()

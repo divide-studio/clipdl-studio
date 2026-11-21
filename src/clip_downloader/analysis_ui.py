@@ -101,6 +101,23 @@ class AnalysisPanel:
         ttk.Label(self.frame, textvariable=self.status, wraplength=850).grid(row=7, column=0, sticky="w", pady=8)
         self.update_range()
 
+    def bind_result_menu(self, show_menu):
+        def popup(event):
+            if self.table.identify_region(event.x, event.y) not in ('tree', 'cell'):
+                return
+            iid = self.table.identify_row(event.y)
+            job = next((job for job in self.queue.jobs if job.id == iid), None)
+            if not job or job.state != 'done':
+                return
+            output = (job.terminal or {}).get('result', {}).get('output')
+            if not output:
+                return
+            self.table.selection_set(iid)
+            self.table.focus(iid)
+            self.table.focus_set()
+            return show_menu(event, output, self.status)
+        self.table.bind('<Button-3>', popup)
+
     def open(self, record):
         self.source = dict(record)
         self.path.set(record["output"])

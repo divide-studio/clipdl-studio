@@ -123,6 +123,7 @@ class DownloadLibrary:
         self.menu = Menu(self.frame, tearoff=False)
         self.menu.add_command(label="再生", command=self.play)
         self.menu.add_command(label="動画を見ながらクリップ…", command=self.preview_clip)
+        self.menu.add_command(label="ClipStudioで開く", command=lambda: self.preview_clip(studio=True))
         self.menu.add_command(label="時刻入力でクリップ…", command=self.clip_dialog)
         if analyze:
             self.menu.add_command(label="文字起こし・範囲解析…", command=self.analyze_selected)
@@ -240,21 +241,28 @@ class DownloadLibrary:
         if self.selected_path() is not None and self.analyze:
             self.analyze(dict(self.rows[self.table.selection()[0]]))
 
-    def preview_clip(self):
+    def preview_clip(self, *, studio=False):
         path = self.selected_path()
         if path is None:
             return
+        self.open_player(path, self.rows[self.table.selection()[0]], studio=studio)
+
+    def open_clip_studio(self, row):
+        analysis = Path(row['path'])
+        subtitles = analysis.with_name('result.json') if row.get('package') else analysis
+        self.open_player(Path(row['source_file']), row, subtitles, studio=True)
+
+    def open_player(self, path, record, subtitles=None, *, studio=False):
         try:
             if not path.is_file():
                 raise FileNotFoundError("元動画が見つかりません。")
             if self.preview is None:
                 self.preview = PreviewServer()
                 self.frame.winfo_toplevel().bind("<Destroy>", self.close_preview, add="+")
-            record = self.rows[self.table.selection()[0]]
-            url = self.preview.add(path, self.directory.get(), record)
-            self.players.append(EmbeddedPlayer(url))
+            url = self.preview.add(path, self.directory.get(), record, subtitles=subtitles, studio=studio)
+            self.players.append(EmbeddedPlayer(url, studio=studio))
             self.status.set("アプリ内プレーヤーで範囲を指定してください。")
-        except OSError as error:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             messagebox.showerror("プレビューを開けません", str(error), parent=self.frame)
 
     def close_preview(self, event):

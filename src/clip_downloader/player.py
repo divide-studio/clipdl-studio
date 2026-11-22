@@ -7,10 +7,11 @@ import time
 from pathlib import Path
 
 
-def player_worker(url, events, closing, smoke=False):
+def player_worker(url, events, closing, smoke=False, studio=False):
     try:
         import webview
-        window = webview.create_window("Clip Downloader — 範囲クリップ", url, width=1120, height=900,
+        title = "ClipStudio" if studio else "範囲クリップ"
+        window = webview.create_window(f"Clip Downloader — {title}", url, width=1120, height=900,
                                        min_size=(760, 600))
         loaded = threading.Event()
         window.events.loaded += loaded.set
@@ -48,7 +49,15 @@ def player_worker(url, events, closing, smoke=False):
                         """)
                         if not saved:
                             raise RuntimeError("区間保存または表示倍率を確認できませんでした。")
+                        if not studio:
+                            if window.evaluate_js("Boolean(el('topicStart') || el('captions'))"):
+                                raise RuntimeError("範囲クリップに字幕編集が表示されています。")
+                            events.put(("verified", "範囲クリップの再生・区間追加を確認"))
+                            break
                         captions_saved = window.evaluate_js("""
+                            v.pause();v.currentTime=1;
+                            el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            if(!el('removeCue').disabled)throw Error('空の一覧で削除が有効です');
                             el('newCue').click();
                             el('ja').value='字幕';el('ja').dispatchEvent(new Event('input'));
                             el('en').value='Captions';el('en').dispatchEvent(new Event('input'));
@@ -61,6 +70,86 @@ def player_worker(url, events, closing, smoke=False):
                         """)
                         if not captions_saved:
                             raise RuntimeError("日英字幕の編集と復元を確認できませんでした。")
+                        def active_text():
+                            return window.evaluate_js("Array.from(v.textTracks[0].activeCues || [], c=>c.text).join('')")
+
+                        def wait_caption(expected):
+                            deadline = time.monotonic() + 3
+                            while time.monotonic() < deadline:
+                                if active_text() == expected:
+                                    return
+                                time.sleep(.05)
+                            raise RuntimeError("再生位置の字幕表示を確認できませんでした。")
+
+                        wait_caption("字幕\nCaptions")
+                        window.evaluate_js("el('language').value='en';el('language').dispatchEvent(new Event('change'))")
+                        wait_caption("Captions")
+                        window.evaluate_js("v.currentTime=0")
+                        wait_caption("")
+                        layout_ok = window.evaluate_js("""
+                            el('topicStart').click();el('topicEnd').click();
+                            el('topicName').value='テスト区間';el('updateRange').click();
+                            const positionBeforeSwitch=v.currentTime;
+                            el('previewView').click();
+                            const previewOk=!el('cueList').getClientRects().length &&
+                                el('previewCut').getClientRects().length>0;
+                            el('editView').click();
+                            previewOk && el('cueList').getClientRects().length>0 &&
+                                el('ranges').textContent.includes('テスト区間') &&
+                                v.currentTime===positionBeforeSwitch && track.rows[0].ja==='字幕'
+                        """)
+                        if not layout_ok:
+                            raise RuntimeError("編集・プレビューの切り替えを確認できませんでした。")
+                        editing_ok = window.evaluate_js("""
+                            v.currentTime=0;el('row0').click();
+                            const sought=v.currentTime===track.rows[0].start;
+                            el('row0').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+                            const inline=el('cueList').contains(el('inline-ja'))&&document.activeElement===el('inline-ja')&&
+                                el('fieldHome').contains(el('ja')) && el('captionSize').value==='44';
+                            const space=()=>new KeyboardEvent('keydown',{code:'Space',bubbles:true,cancelable:true});
+                            const allowed=el('ja').dispatchEvent(space());
+                            const handled=!el('row0').dispatchEvent(space());
+                            el('speaker').value='テスト';el('speaker').dispatchEvent(new Event('change'));
+                            sought&&inline&&allowed&&handled&&track.icons['テスト']?.length>0
+                        """)
+                        if not editing_ok:
+                            raise RuntimeError("字幕行の再シーク・行内編集・再生操作を確認できませんでした。")
+                        dock_ok = window.evaluate_js("""
+                            const panes=[el('cueList'),el('fieldHome')];
+                            const positions=panes.map(p=>p.getBoundingClientRect());
+                            scrollTo(0,document.body.scrollHeight);
+                            positions.every((r,i)=>r.height>0 && r.top>=0 && r.bottom<=innerHeight+2 &&
+                                Math.abs(r.top-panes[i].getBoundingClientRect().top)<2) &&
+                                Object.keys(catalog).length===34 && Boolean(catalog['宝鐘マリン'])
+                        """)
+                        if not dock_ok:
+                            raise RuntimeError("字幕欄の下部固定またはメンバー登録を確認できませんでした。")
+                        geometry_ok = window.evaluate_js("""
+                            document.querySelector('h1').textContent='長い動画タイトル'.repeat(40);
+                            const rect=id=>el(id).getBoundingClientRect();
+                            ['75%','100%','150%','200%'].every(value=>{
+                              zoom.value=value;applyZoom();
+                              const video=rect('video'),tools=document.querySelector('.video-tools').getBoundingClientRect();
+                              const dock=rect('captions'),field=rect('cueStart');
+                              return video.height>0 && dock.height>video.height && video.bottom<=dock.top && tools.bottom<=dock.top &&
+                                dock.bottom<=innerHeight+2 && field.width>0 &&
+                                field.right<=rect('fieldHome').right+1;
+                            })
+                        """)
+                        if not geometry_ok:
+                            raise RuntimeError("表示倍率変更後の映像・操作欄・字幕欄の配置を確認できませんでした。")
+                        menu_ok = window.evaluate_js("""
+                            const keep=track.rows[0];
+                            el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            el('newCue').click();selectCue(0);
+                            el('row1').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            const visible=el('cueMenu').matches(':popover-open');
+                            el('removeCue').click();
+                            visible && track.rows.length===1 && track.rows[0]===keep &&
+                                cueIndex===0 && !el('cueMenu').matches(':popover-open')
+                        """)
+                        if not menu_ok:
+                            raise RuntimeError("右クリックした字幕の削除を確認できませんでした。")
                         events.put(("verified", "再生・シーク・範囲指定を確認"))
                         break
                     events.put(("ready", ""))
@@ -77,11 +166,11 @@ def player_worker(url, events, closing, smoke=False):
 
 
 class EmbeddedPlayer:
-    def __init__(self, url, smoke=False):
+    def __init__(self, url, smoke=False, *, studio=False):
         context = mp.get_context("spawn")
         self.events = context.Queue()
         self.closing = context.Event()
-        self.process = context.Process(target=player_worker, args=(url, self.events, self.closing, smoke))
+        self.process = context.Process(target=player_worker, args=(url, self.events, self.closing, smoke, studio))
         self.process.start()
         self.dead_polls = 0
 
@@ -112,10 +201,14 @@ class EmbeddedPlayer:
 
 
 def smoke_player(path):
+    return all(_smoke_player(path, studio) for studio in (False, True))
+
+
+def _smoke_player(path, studio):
     from clip_downloader.preview import PreviewServer
     temp = tempfile.TemporaryDirectory()
     server = PreviewServer(Path(temp.name) / "drafts.db")
-    player = EmbeddedPlayer(server.add(Path(path), str(Path(path).parent), {}), smoke=True)
+    player = EmbeddedPlayer(server.add(Path(path), str(Path(path).parent), {}, studio=studio), smoke=True, studio=studio)
     verified = False
     try:
         deadline = time.monotonic() + 35

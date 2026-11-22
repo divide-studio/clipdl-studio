@@ -1,4 +1,6 @@
+import html
 import json
+import re
 import tempfile
 import threading
 import time
@@ -7,6 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.request import urlopen
 
 from clip_downloader.app import Application
 from clip_downloader.library import list_downloads
@@ -120,6 +123,37 @@ class LibraryGuiTests(unittest.TestCase):
             recycle.assert_called_once()
         self.wait(lambda: not self.library.scanning and not self.library.rows)
         self.assertTrue((video.parent / "clip.json").is_file())
+
+    def test_clipstudio_menu_loads_selected_analysis_and_restores_its_draft(self):
+        video = save_video(Path(self.temp.name))
+        history = self.app.analysis_history
+        for package in (False, True):
+            folder = video.parent / str(package)
+            folder.mkdir()
+            path = folder / ('studio-package.json' if package else 'analysis.json')
+            subtitles = folder / 'result.json' if package else path
+            cue = {'start': 5, 'end': 6, 'text': '文字起こし', 'source_text': '修正',
+                   'translations': {'en': 'English'} if package else {}}
+            subtitles.write_text(json.dumps({'segments': [cue]}), encoding='utf8')
+            row = {'path': str(path), 'source_file': str(video), 'range': [5, 7], 'package': package}
+
+            def open_editor(row):
+                with patch.object(history.menu, 'tk_popup'), patch('clip_downloader.library.EmbeddedPlayer') as player:
+                    history.show_result_menu(SimpleNamespace(x_root=10, y_root=10), row, history.status)
+                    history.menu.invoke('ClipStudioで開く')
+                    url = player.call_args.args[0]
+                with urlopen(url, timeout=5) as response:
+                    page = response.read().decode()
+                return json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
+
+            state = open_editor(row)
+            self.assertEqual(state['analysisRange'], [5, 7])
+            self.assertEqual(state['captions']['rows'][0]['ja'], '修正' if package else '文字起こし')
+            state['captions']['rows'][0]['ja'] = '下書き'
+            state.update(start='5', end='7', zoom='100%')
+            record = list(self.library.preview.sources.values())[-1]
+            self.library.preview.save_draft(record['draft_key'], state)
+            self.assertEqual(open_editor(row)['captions']['rows'][0]['ja'], '下書き')
 
     def test_visual_preview_uses_selected_video_and_drains_queue(self):
         video = save_video(Path(self.temp.name))

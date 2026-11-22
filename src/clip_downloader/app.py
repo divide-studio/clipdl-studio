@@ -197,7 +197,8 @@ class Application:
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
                                        lambda record: self.analysis.open(record))
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
-        self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings)
+        self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings,
+                                                open_clip_studio=self.library.open_clip_studio)
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
         appearance = ttk.Frame(self.notebook, padding=18)
         self.notebook.add(appearance, text="設定")

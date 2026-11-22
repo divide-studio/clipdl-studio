@@ -11,6 +11,33 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_range_and_studio_share_only_the_legacy_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'source.mp4'
+            path.touch()
+            server = PreviewServer(Path(directory) / 'drafts.db')
+            try:
+                clip = server.add(path, directory, {})
+                studio = server.add(path, directory, {}, studio=True)
+                record = server.sources[clip.split('/')[-2]]
+                legacy = {'ranges': [[1, 3]], 'selected': 0, 'start': '1', 'end': '3',
+                          'revision': 0, 'zoom': '100%', 'topicTitles': ['トピック']}
+                server.save_draft(record['legacy_key'], legacy)
+                for url, editing in [(clip, False), (studio, True)]:
+                    with urlopen(url, timeout=5) as response:
+                        page = response.read().decode()
+                    self.assertEqual('id="topicStart"' in page, editing)
+                    self.assertEqual('id="cueList"' in page, editing)
+                    draft = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
+                    self.assertEqual(draft['ranges'], [[1, 3]])
+                    self.assertEqual('topicTitles' in draft, editing)
+                    self.assertEqual(draft['revision'], 0)
+                    key = server.sources[url.split('/')[-2]]['draft_key']
+                    self.assertEqual(server.save_draft(key, dict(draft, ranges=[],
+                                     selected=-1, topicTitles=[])), 1)
+            finally:
+                server.close()
+
     def test_reopen_range_draft_after_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

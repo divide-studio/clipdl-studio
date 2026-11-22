@@ -1,5 +1,9 @@
+import base64
+import html
+import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -8,6 +12,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import imageio_ffmpeg
+from PIL import Image
 
 from clip_downloader.jobs import DownloadQueue
 from clip_downloader.preview import PreviewServer
@@ -34,7 +39,7 @@ class CaptionTests(unittest.TestCase):
                 visible, dict(visible, hidden=True)]}), encoding='utf-8')
             server = PreviewServer(root / 'drafts.db')
             queue = DownloadQueue()
-            url = server.add(source, directory, {})
+            url = server.add(source, directory, {}, studio=True)
 
             def get(action):
                 with urlopen(url+action, timeout=5) as response:
@@ -50,7 +55,10 @@ class CaptionTests(unittest.TestCase):
                 while queue.busy and time.monotonic() < deadline:
                     queue.poll(lambda *_: None)
                     time.sleep(.05)
-                self.assertEqual(queue.jobs[-1].state, 'done', queue.jobs[-1].progress)
+                job = queue.jobs[-1]
+                if job.state != 'done' and job.folder:
+                    self.fail((Path(job.folder) / 'ffmpeg.log').read_text(encoding='utf-8', errors='replace')[-5000:])
+                self.assertEqual(job.state, 'done', job.progress)
                 return key, Path(queue.jobs[-1].terminal['result']['output'])
 
             def frame(path, at):
@@ -59,12 +67,21 @@ class CaptionTests(unittest.TestCase):
                                       check=True, capture_output=True, creationflags=flags).stdout
 
             try:
-                options = get('analyses')
-                rows = get('analysis/'+options[0]['id'])
+                with urlopen(url, timeout=5) as response:
+                    page = response.read().decode()
+                self.assertNotIn('id="importCaptions"', page)
+                state = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
+                self.assertEqual(state['captions']['size'], 44)
+                self.assertEqual(len(get('speakers')), 34)
+                rows = state['captions']['rows']
                 self.assertEqual(rows, [{'start': 2, 'end': 3, 'ja': '日本語', 'en': 'English'}])
                 rows[0]['ja'] = '修正した日本語'
+                rows[0]['speaker'] = '話者'
+                icon = io.BytesIO()
+                Image.new('RGB', (96, 96), 'white').save(icon, format='PNG')
+                icons = {'話者': base64.b64encode(icon.getvalue()).decode('ascii')}
                 data = {'ranges': [[2.5, 3], [0, 1], [2, 2.5]],
-                        'captions': {'mode': 'both', 'position': 'top', 'size': 44, 'rows': rows}}
+                        'captions': {'mode': 'both', 'position': 'top', 'size': 44, 'rows': rows, 'icons': icons}}
                 key, preview = render('preview', data)
                 with urlopen(url+get('result/'+key)['media'], timeout=5) as response:
                     self.assertEqual(response.read(), preview.read_bytes())
@@ -72,6 +89,7 @@ class CaptionTests(unittest.TestCase):
                 for at, visible in [(.25, True), (.9, False), (1.75, True)]:
                     pixels = frame(final, at)
                     self.assertEqual(pixels, frame(preview, at))
+                    self.assertEqual(pixels[30*640+32] > 150, visible)
                     self.assertEqual(max(pixels[:640*180]) > 150, visible)
                     self.assertLess(max(pixels[640*180:]), 50)
             finally:

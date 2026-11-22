@@ -12,7 +12,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from clip_downloader.captions import caption_track, write_ass
+from clip_downloader.captions import caption_track, icon_filter, write_ass
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,19 @@ def run_local_clip(request, emit):
                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                                   "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                                   "-c:a", "aac" if len(intervals) == 1 else "pcm_s16le"]
-                if write_ass(Path(work) / 'captions.ass', request.captions, start, end):
+                subs = write_ass(Path(work) / 'captions.ass', request.captions, start, end)
+                overlay = icon_filter(Path(work), request.captions, start, end)
+                if overlay:
+                    graph, video, icons = overlay
+                    before_output = command.index('-t')
+                    command[before_output:before_output] = [arg for icon in icons for arg in ('-i', icon)]
+                    if subs:
+                        graph += f';{video}ass=captions.ass[out]'
+                        video = '[out]'
+                    (Path(work) / 'overlay.txt').write_text(graph, encoding='utf-8')
+                    command[command.index('0:v:0')] = video
+                    command += ['-filter_complex_script', 'overlay.txt']
+                elif subs:
                     command += ["-vf", "ass=captions.ass"]
                 if len(intervals) == 1:
                     command += ["-b:a", "192k", "-movflags", "+faststart"]

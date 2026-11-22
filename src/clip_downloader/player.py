@@ -50,7 +50,7 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         if not saved:
                             raise RuntimeError("区間保存または表示倍率を確認できませんでした。")
                         if not studio:
-                            if window.evaluate_js("Boolean(el('topicStart') || el('captions'))"):
+                            if window.evaluate_js("Boolean(el('topicName') || el('captions'))"):
                                 raise RuntimeError("範囲クリップに字幕編集が表示されています。")
                             events.put(("verified", "範囲クリップの再生・区間追加を確認"))
                             break
@@ -87,7 +87,8 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         window.evaluate_js("v.currentTime=0")
                         wait_caption("")
                         layout_ok = window.evaluate_js("""
-                            el('topicStart').click();el('topicEnd').click();
+                            v.currentTime=track.rows[0].start;el('markStart').click();
+                            v.currentTime=track.rows[0].end;el('markEnd').click();
                             el('topicName').value='テスト区間';el('updateRange').click();
                             const positionBeforeSwitch=v.currentTime;
                             el('previewView').click();
@@ -131,25 +132,68 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                               zoom.value=value;applyZoom();
                               const video=rect('video'),tools=document.querySelector('.video-tools').getBoundingClientRect();
                               const dock=rect('captions'),field=rect('cueStart');
-                              return video.height>0 && dock.height>video.height && video.bottom<=dock.top && tools.bottom<=dock.top &&
+                              const fits=Math.abs(video.width-video.height*v.videoWidth/v.videoHeight)<2;
+                              const controls=document.querySelector('.video-tools');
+                              const compact=value!=='100%' || (controls.scrollHeight<=controls.clientHeight+1 &&
+                                document.getElementById('toggle').offsetHeight<32);
+                              const play=rect('toggle');
+                              return play.top>=video.bottom-1 && Math.abs(play.right-video.right)<2 &&
+                                play.bottom<=dock.top && fits && compact && video.height>0 && dock.height>video.height && video.bottom<=dock.top && tools.bottom<=dock.top &&
                                 dock.bottom<=innerHeight+2 && field.width>0 &&
                                 field.right<=rect('fieldHome').right+1;
                             })
                         """)
                         if not geometry_ok:
-                            raise RuntimeError("表示倍率変更後の映像・操作欄・字幕欄の配置を確認できませんでした。")
+                            diagnostic = window.evaluate_js("[...Array.from(document.querySelectorAll('.video-stage,#monitor,.transport,.video-tools'),n=>[n.clientWidth,n.clientHeight,n.offsetLeft,n.offsetTop]),zoom.value, v.clientWidth, v.clientHeight, v.videoWidth, v.videoHeight, el('toggle').offsetHeight, document.querySelector('.video-tools').clientHeight,document.querySelector('.video-tools').scrollHeight]")
+                            raise RuntimeError(f"{diagnostic} 表示倍率変更後の映像・操作欄・字幕欄の配置を確認できませんでした。")
                         menu_ok = window.evaluate_js("""
                             const keep=track.rows[0];
                             el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
-                            el('newCue').click();selectCue(0);
+                            el('newCommentary').click();
+                            el('en').value='Long commentary without spaces: '+ 'abcdefgh'.repeat(20);el('en').dispatchEvent(new Event('input'));
+                            const wrapped=track.rows[1].commentary_only && liveCues[1].text.includes(String.fromCharCode(10));
+                            selectCue(0);
                             el('row1').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
                             const visible=el('cueMenu').matches(':popover-open');
                             el('removeCue').click();
-                            visible && track.rows.length===1 && track.rows[0]===keep &&
+                            visible && wrapped && track.rows.length===1 && track.rows[0]===keep &&
                                 cueIndex===0 && !el('cueMenu').matches(':popover-open')
                         """)
                         if not menu_ok:
                             raise RuntimeError("右クリックした字幕の削除を確認できませんでした。")
+                        timing_ok = window.evaluate_js("""
+                            v.pause();track.rows[0].end=2.875;updateFields();
+                            el('cueStart').value='0.16';el('cueStart').dispatchEvent(new Event('change'));
+                            const rounded=track.rows[0].start===0.2 && track.rows[0].end===2.875 &&
+                                el('cueEnd').value==='2.9' && el('cueStart').step==='0.1';
+                            el('playCueStart').click();
+                            rounded && Math.abs(v.currentTime-0.2)<0.05
+                        """)
+                        if not timing_ok:
+                            raise RuntimeError("字幕時刻の0.1秒調整と開始位置を確認できませんでした。")
+                        def wait_state(condition):
+                            until = time.monotonic() + 5
+                            while not window.evaluate_js(condition):
+                                if time.monotonic() >= until:
+                                    raise RuntimeError(f"試聴状態を確認できませんでした: {condition}")
+                                time.sleep(.05)
+
+                        wait_state("v.currentTime>0.3 && !v.seeking")
+                        if not window.evaluate_js("el('playCueEnd').click(); Math.abs(v.currentTime-0.875)<0.05"):
+                            raise RuntimeError("終了2秒前の再生位置を確認できませんでした。")
+                        wait_state("v.currentTime>1 && !v.seeking")
+                        short_ok = window.evaluate_js("""
+                            el('cueEnd').value='0.7';el('cueEnd').dispatchEvent(new Event('change'));
+                            el('playCueEnd').click();Math.abs(v.currentTime-0.2)<0.05
+                        """)
+                        if not short_ok:
+                            raise RuntimeError("短い字幕の再生位置を確認できませんでした。")
+                        deadline = time.monotonic() + 4
+                        while not window.evaluate_js("v.paused && Math.abs(v.currentTime-0.7)<0.05"):
+                            if time.monotonic() >= deadline:
+                                state = window.evaluate_js("[v.paused,v.currentTime,stopAt,v.readyState,status.textContent]")
+                                raise RuntimeError(f"字幕終了で試聴が停止しませんでした: {state}")
+                            time.sleep(.05)
                         events.put(("verified", "再生・シーク・範囲指定を確認"))
                         break
                     events.put(("ready", ""))

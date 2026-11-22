@@ -45,7 +45,7 @@ class LocalClipRequest:
                 raise ValueError("開始は0秒以上、終了は開始より後にしてください。")
 
 
-def duration_of(path):
+def media_info(path):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(path)],
                             capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -54,13 +54,24 @@ def duration_of(path):
     if not match:
         raise ValueError("動画の長さを取得できません。MP4が正常か確認してください。")
     h, m, s = map(float, match.groups())
-    return h * 3600 + m * 60 + s
+    video = re.search(r'Video:[^\n]*', result.stderr)
+    description = video[0] if video else ''
+    aspect = re.search(r'DAR (\d+):(\d+)', description) or re.search(r'\b(\d+)x(\d+)\b', description)
+    ratio = int(aspect[1]) / int(aspect[2]) if aspect and int(aspect[2]) else 16 / 9
+    rotation = re.search(r'rotation of ([-\d.]+) degrees', result.stderr)
+    if rotation and round(float(rotation[1])) % 180 == 90 and ratio:
+        ratio = 1 / ratio
+    return h * 3600 + m * 60 + s, max(1, round(720 * ratio))
+
+
+def duration_of(path):
+    return media_info(path)[0]
 
 
 def run_local_clip(request, emit):
     request.validate()
     source = Path(request.url)
-    duration = duration_of(source)
+    duration, caption_width = media_info(source)
     intervals = request.intervals
     total = sum(end - start for start, end in intervals)
     if any(start >= duration or end > duration + 0.05 for start, end in intervals):
@@ -104,7 +115,7 @@ def run_local_clip(request, emit):
                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                                   "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                                   "-c:a", "aac" if len(intervals) == 1 else "pcm_s16le"]
-                subs = write_ass(Path(work) / 'captions.ass', request.captions, start, end)
+                subs = write_ass(Path(work) / 'captions.ass', request.captions, start, end, caption_width)
                 overlay = icon_filter(Path(work), request.captions, start, end)
                 if overlay:
                     graph, video, icons = overlay

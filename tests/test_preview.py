@@ -26,7 +26,9 @@ class PreviewTests(unittest.TestCase):
                 for url, editing in [(clip, False), (studio, True)]:
                     with urlopen(url, timeout=5) as response:
                         page = response.read().decode()
-                    self.assertEqual('id="topicStart"' in page, editing)
+                    self.assertNotIn('id="topicStart"', page)
+                    self.assertNotIn('id="topicEnd"', page)
+                    self.assertEqual('id="topicName"' in page, editing)
                     self.assertEqual('id="cueList"' in page, editing)
                     draft = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
                     self.assertEqual(draft['ranges'], [[1, 3]])

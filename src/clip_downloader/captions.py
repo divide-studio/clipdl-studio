@@ -3,10 +3,11 @@ import base64
 import io
 import json
 import math
+import re
 from functools import cache
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFont, ImageOps
 
 
 def caption_track(data):
@@ -70,6 +71,14 @@ def import_rows(path):
              **({'speaker': speaker} if isinstance(speaker := (
                  row.get('speaker_name') or row.get('speaker') or row.get('speaker_id')), str) and speaker else {})}
             for row in segments if not row.get('hidden') and not row.get('commentary_only')]
+    for row in segments if studio else ():
+        if row.get('hidden'):
+            continue
+        ja = row.get('commentary_text') or ''
+        en = (row.get('commentary_translations') or {}).get('en') or ''
+        if ja.strip() or en.strip():
+            rows.append({'start': row['start'], 'end': row['end'], 'ja': ja, 'en': en,
+                         'commentary_only': True})
     caption_track({'rows': rows, 'mode': 'both', 'position': 'bottom', 'size': 44})
     return rows
 
@@ -85,7 +94,38 @@ def ass_text(text):
             .replace('\r\n', '\n').replace('\r', '\n').replace('\n', r'\N'))
 
 
-def write_ass(path, track, start, end):
+@cache
+def caption_font(size):
+    try:
+        return ImageFont.truetype('meiryob.ttc', size)
+    except OSError:
+        return ImageFont.load_default(size=size)
+
+
+def wrapped_caption(text, font, width):
+    lines = []
+    for paragraph in text.splitlines():
+        line = ''
+        for token in re.findall(r'\s+|[!-~]+|.', paragraph):
+            if font.getlength(line + token) <= width:
+                line += token
+                continue
+            if line.strip():
+                lines.append(line.rstrip())
+            line = token.lstrip()
+            if font.getlength(line) <= width:
+                continue
+            line = ''
+            for char in token.lstrip():
+                if line and font.getlength(line + char) > width:
+                    lines.append(line)
+                    line = ''
+                line += char
+        lines.append(line.rstrip())
+    return '\n'.join(lines)
+
+
+def write_ass(path, track, start, end, width=1280):
     if not track or track['mode'] == 'off':
         return False
     alignment = 8 if track['position'] == 'top' else 2
@@ -93,20 +133,29 @@ def write_ass(path, track, start, end):
     languages = ('ja', 'en') if track['mode'] == 'both' else (track['mode'],)
     for row in track['rows']:
         a, b = max(start, row['start']) - start, min(end, row['end']) - start
-        text = r'\N'.join(ass_text(row[lang]) for lang in languages if row[lang].strip())
+        if b <= a:
+            continue
+        font = caption_font(track['size'])
+        selected = languages
+        if row.get('commentary_only') and track['mode'] == 'both':
+            selected = ('en',) if row['en'].strip() else ('ja',)
+        text = r'\N'.join(ass_text(wrapped_caption(row[lang], font, width * 0.88))
+                          for lang in selected if row[lang].strip())
+        if text and row.get('commentary_only'):
+            text = (r'{\an2}' if alignment == 8 else r'{\an8}') + text
         if text and b > a and ass_time(a) != ass_time(b):
             events.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{text}')
     if not events:
         return False
     path.write_text(f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: 1280
+PlayResX: {width}
 PlayResY: 720
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Meiryo,{track['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,{alignment},40,40,30,1
+Style: Default,Meiryo,{track['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,{alignment},{round(width*0.05)},{round(width*0.05)},30,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """ + '\n'.join(events) + '\n', encoding='utf-8-sig')

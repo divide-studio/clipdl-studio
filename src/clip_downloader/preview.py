@@ -24,7 +24,7 @@ video{display:block;width:100%;max-height:65vh;background:black}
 button,input{font:inherit;border-radius:6px;box-sizing:border-box}
 button{cursor:pointer;padding:8px 10px;white-space:nowrap}
 input{width:110px;padding:8px 6px;font-variant-numeric:tabular-nums}
-.control-row,.time-fields,.time-field,.transport,.actions{display:flex;align-items:center;gap:8px}
+.header-tools,.control-row,.time-fields,.time-field,.transport,.actions{display:flex;align-items:center;gap:8px}
 .control-row{justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:12px;font-size:14px}
 .time-fields{flex-wrap:wrap;gap:12px}.time-field{white-space:nowrap}
 .transport{margin-left:auto;justify-content:flex-end;flex-wrap:wrap}
@@ -45,22 +45,22 @@ body.preview-mode #video{max-height:76vh}.panel select{max-width:100%}
 @media(max-width:820px){.workspace{grid-template-columns:minmax(0,1fr)}}
 </style>
 <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-<h1 title="__TITLE__">__SCREEN__ · __TITLE__</h1><label>表示倍率 <select id="zoom" style="font:inherit">
+<h1 title="__TITLE__">__SCREEN__ · __TITLE__</h1><div class="header-tools"><label>表示倍率 <select id="zoom" style="font:inherit">
 <option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option>
-</select></label></header><div id="draft" data-state="__DRAFT__" role="status"></div>__VIEW_TABS__
-<main class="workspace"><section class="panel"><div id="monitor"><video id="video" controls controlslist="nofullscreen" preload="metadata" src="media"></video>
-<img id="speakerIcon" alt="" hidden></div>
-<div class="video-tools"><div class="control-row">
+</select></label><button id="fullVideo">全画面</button></div></header><div id="draft" data-state="__DRAFT__" role="status"></div>__VIEW_TABS__
+<main class="workspace"><section class="panel"><div class="video-stage"><div id="monitor"><video id="video" controls controlslist="nofullscreen" preload="metadata" src="media"></video>
+<img id="speakerIcon" alt="" hidden></div></div>
+<div class="transport"><span>現在位置</span><strong id="clock">00:00:00.0</strong><button id="back">−5秒</button><button id="forward">＋5秒</button><button id="toggle">再生</button></div>
+<div class="video-tools"><h2 class="editing">__RANGE_LABEL__</h2><div class="control-row">
  <div class="time-fields editing">
   <div class="time-field"><label for="start">開始</label><input id="start" value="00:00:00.0"><button id="markStart">ここから</button></div>
   <div class="time-field"><label for="end">終了</label><input id="end" value="00:00:30.0"><button id="markEnd">ここまで</button></div>
+  <button id="range">選択範囲を再生</button><button id="addRange">区間を追加</button>
  </div>
- <div class="transport"><button id="fullVideo">全画面</button><span>現在位置</span><strong id="clock">00:00:00.0</strong><button id="back">−5秒</button><button id="forward">＋5秒</button><button id="toggle">再生</button></div>
 </div>
-<section class="editing"><h2>__RANGE_LABEL__</h2>
+<section class="editing">
 __TOPIC_INPUT__
-<div class="toolbar"><button id="range">選択範囲を再生</button><button id="addRange">区間を追加</button>
-<button id="updateRange" disabled>選択区間を更新</button></div>
+<div class="toolbar"><button id="updateRange" disabled>選択区間を更新</button></div>
 <ol id="ranges"></ol></section><p id="summary"></p>
 <div class="toolbar">__PREVIEW_BUTTON__<button id="export">切り出し開始</button></div>
 <span id="previewProgress" role="status"></span></div></section>
@@ -129,7 +129,7 @@ v.addEventListener('loadedmetadata',()=>{
  if(selected>=0)v.currentTime=ranges[selected][0];
  else if(initial.analysisRange)v.currentTime=initial.analysisRange[0];
 });
-v.addEventListener('timeupdate',()=>{document.getElementById('clock').textContent=fmt(v.currentTime);if(stopAt!==null&&v.currentTime>=stopAt){v.pause();stopAt=null}});
+v.addEventListener('timeupdate',()=>{document.getElementById('clock').textContent=fmt(v.currentTime);if(stopAt!==null&&v.currentTime>=stopAt){const end=stopAt;stopAt=null;v.pause();v.currentTime=end}});
 v.addEventListener('error',()=>{status.textContent='この形式を内蔵プレーヤーで再生できません。一覧の右クリックから「時刻入力でクリップ」をお試しください。'});
 const toggle=document.getElementById('toggle');
 function syncToggle(){toggle.textContent=v.paused?'再生':'停止'}
@@ -157,10 +157,10 @@ __CAPTION_SCRIPT__
 
 def editor_page(studio):
     screen = 'ClipStudio' if studio else '範囲クリップ'
-    page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間' if studio else '切り出す区間')
+    page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間編集' if studio else '切り出す区間')
     for key, markup in {
         '__VIEW_TABS__': '<nav class="views" aria-label="画面レイアウト"><button id="editView" aria-pressed="true">字幕編集・トピック作成</button>\n<button id="previewView" aria-pressed="false">プレビュー</button></nav>',
-        '__TOPIC_INPUT__': '<label>トピック名 <input id="topicName" maxlength="100" placeholder="任意"></label><div class="toolbar"><button id="topicStart">選択字幕をトピックの開始に</button><button id="topicEnd">選択字幕をトピックの終了に</button></div>',
+        '__TOPIC_INPUT__': '<label>トピック名 <input id="topicName" maxlength="100" placeholder="任意"></label>',
         '__PREVIEW_BUTTON__': '<button id="previewCut">完成プレビュー</button>',
         '__EDITOR__': '<section class="panel editing">' + CONTROLS + '</section>',
         '__PREVIEW_DIALOG__': '<dialog id="previewDialog"><button id="closePreview">閉じる</button><video id="finishedVideo" controls></video></dialog>',

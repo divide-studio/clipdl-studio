@@ -214,6 +214,7 @@ class Application:
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Control-w>", self.close_from_keyboard)
         root.after(150, self.poll)
         self.url_text.focus_set()
         self.restore_downloads()
@@ -467,6 +468,11 @@ class Application:
             self.root.destroy()
         else:
             self.root.after(150, self.poll)
+
+    def close_from_keyboard(self, event):
+        if not self.closing:
+            self.close()
+        return "break"
 
     def close(self):
         from tkinter import messagebox

@@ -76,6 +76,8 @@ class CaptionTests(unittest.TestCase):
                 rows = state['captions']['rows']
                 self.assertEqual(rows, [{'start': 2, 'end': 3, 'ja': '日本語', 'en': 'English'}])
                 rows[0]['ja'] = '修正した日本語'
+                rows.append({'start': 2, 'end': 3, 'ja': '長い日本語の解説文' * 8, 'en': '',
+                             'commentary_only': True})
                 rows[0]['speaker'] = '話者'
                 icon = io.BytesIO()
                 Image.new('RGB', (96, 96), 'white').save(icon, format='PNG')
@@ -91,6 +93,12 @@ class CaptionTests(unittest.TestCase):
                     self.assertEqual(pixels, frame(preview, at))
                     self.assertEqual(pixels[30*640+32] > 150, visible)
                     self.assertEqual(max(pixels[:640*180]) > 150, visible)
-                    self.assertLess(max(pixels[640*180:]), 50)
+                    lower = Image.frombytes('L', (640, 360), pixels).crop((0, 180, 640, 360))
+                    bounds = lower.point(lambda value: 255 if value > 150 else 0).getbbox()
+                    self.assertEqual(bool(bounds), visible)
+                    if bounds:
+                        self.assertGreaterEqual(bounds[0], 30)
+                        self.assertLessEqual(bounds[2], 610)
+                        self.assertGreater(bounds[3] - bounds[1], 30)
             finally:
                 server.close()

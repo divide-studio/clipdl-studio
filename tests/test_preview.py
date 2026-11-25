@@ -4,6 +4,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -11,6 +12,34 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_cancel_uses_owned_job_and_reports_terminal_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'source.mp4'
+            path.touch()
+            server = PreviewServer(Path(directory) / 'drafts.db')
+            try:
+                url = server.add(path, directory, {}, studio=True)
+                other = server.add(path, directory, {}, studio=True)
+                def post(base, action, payload):
+                    with urlopen(Request(base+action, data=json.dumps(payload).encode(),
+                                         headers={'Content-Type': 'application/json'}), timeout=5) as response:
+                        return json.load(response)
+                key = post(url, 'clip', {'start': 0, 'end': 10})['id']
+                with self.assertRaises(HTTPError):
+                    post(other, 'cancel', {'id': key})
+                self.assertTrue(post(url, 'cancel', {'id': key})['requested'])
+                job = SimpleNamespace(state='pending', progress='受付中')
+                cancelled = []
+                def cancel(target):
+                    cancelled.append(target)
+                    target.state, target.progress = 'cancelled', 'キャンセルしました'
+                server.poll(lambda request: job, cancel)
+                self.assertEqual(cancelled, [job])
+                with urlopen(url+'job-status/'+key, timeout=5) as response:
+                    self.assertEqual(json.load(response)['state'], 'cancelled')
+            finally:
+                server.close()
+
     def test_range_and_studio_share_only_the_legacy_draft(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'source.mp4'

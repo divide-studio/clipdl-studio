@@ -176,9 +176,10 @@ def display_values(row):
 
 
 class AnalysisHistory:
-    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None):
+    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None, export_clip=None):
         self.notebook, self.directory = notebook, directory
         self.open_clip_studio = open_clip_studio
+        self.export_clip = export_clip
         self.studio_location = StringVar(value=studio)
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text='解析履歴')
@@ -319,6 +320,7 @@ class AnalysisHistory:
             ('Studioで開く', lambda: self.open_selected(row, status), not busy),
             ('修正結果を開く', lambda: self.open_review_report(row, status), bool(row.get('review_report'))),
             ('結果フォルダを開く', lambda: self.open_folder(row, status), True),
+            ('字幕付きMP4を書き出す', lambda: self.export_clip(row, status), self.export_clip is not None and not busy),
             ('ClipStudioで開く', lambda: self.open_clip_studio(row), self.open_clip_studio is not None),
         ):
             self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')

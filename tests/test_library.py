@@ -154,6 +154,19 @@ class LibraryGuiTests(unittest.TestCase):
             record = list(self.library.preview.sources.values())[-1]
             self.library.preview.save_draft(record['draft_key'], state)
             self.assertEqual(open_editor(row)['captions']['rows'][0]['ja'], '下書き')
+            draft = self.library.preview.load_draft(record['draft_key'])
+            draft.update(ranges=[[5.2, 5.8], [5, 5.1]], selected=0)
+            draft['captions']['intro'] = {'title': '題', 'title_en': 'Title', 'ids': []}
+            self.library.preview.save_draft(record['draft_key'], draft)
+            with patch.object(history.menu, 'tk_popup'), patch.object(self.library, 'submit_clip') as submit, patch('clip_downloader.library.EmbeddedPlayer') as player:
+                history.show_result_menu(SimpleNamespace(x_root=10, y_root=10), row, history.status)
+                history.menu.invoke('字幕付きMP4を書き出す')
+                player.assert_not_called()
+                request = submit.call_args.args[0]
+                self.assertEqual(request.intervals, ((5.2, 5.8), (5, 5.1)))
+                self.assertEqual(request.captions['rows'][0]['ja'], '下書き')
+                self.assertEqual(request.captions['intro']['title_en'], 'Title')
+
 
     def test_visual_preview_uses_selected_video_and_drains_queue(self):
         video = save_video(Path(self.temp.name))

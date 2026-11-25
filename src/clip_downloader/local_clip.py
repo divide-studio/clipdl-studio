@@ -68,12 +68,49 @@ def duration_of(path):
     return media_info(path)[0]
 
 
-def run_local_clip(request, emit):
+def run_local_clip(request, emit, cancel=None):
     request.validate()
     source = Path(request.url)
     duration, caption_width = media_info(source)
-    intervals = request.intervals
-    total = sum(end - start for start, end in intervals)
+    intervals = list(request.intervals)
+    from clip_downloader.captions import intro_layout, intro_text
+
+    intro = (request.captions or {}).get('intro', {})
+    rows = (request.captions or {}).get('rows', [])
+    by_id = {row.get('id'): row for row in rows}
+    opening = []
+    for identifier in intro.get('ids', []):
+        if identifier not in by_id:
+            raise ValueError('イントロに指定したTLが見つかりません。')
+        row = by_id[identifier]
+        opening.append((row['start'], row['end']))
+    title = intro_text(request.captions, 'title') if request.captions else ''
+    title_plan = intro_layout(request.captions, caption_width) if title.strip() else None
+    title_index = len(opening) if title.strip() else -1
+    if title_index >= 0:
+        begin = max(0, intervals[0][0]-4)
+        opening.append((begin, min(duration, begin+4)))
+    intervals = opening + intervals
+    music = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/opening-bgm.ogg'
+    from clip_downloader.outro import DURATION, VOLUME, card, music_path
+    ending = bool((request.captions or {}).get('outro', False))
+    if ending and not music_path().is_file():
+        raise ValueError('アウトロの音源が見つかりません。Windowsのassets/outro-jingle.mp3を確認してください。')
+    if opening and not music.is_file():
+        raise ValueError('イントロBGMが見つかりません。')
+    if not opening and ending:
+        music = music_path()
+    has_music = (bool(opening) and music.is_file()) or ending
+    has_audio = True
+    if has_music:
+        probe = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-i', str(source)],
+                               capture_output=True, text=True, encoding='utf8', errors='replace',
+                               check=False, timeout=30,
+                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        has_audio = 'Audio:' in probe.stderr
+    if opening and not has_music:
+        raise ValueError('イントロBGMが見つかりません。Studioの音源を設定してください。')
+    total = sum(end - start for start, end in intervals) + (DURATION if ending else 0)
     if any(start >= duration or end > duration + 0.05 for start, end in intervals):
         raise ValueError(f"指定範囲が動画の長さ（{duration:.2f}秒）を超えています。")
     root = Path(request.directory)
@@ -92,6 +129,10 @@ def run_local_clip(request, emit):
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True,
                               encoding="utf-8", errors="replace", creationflags=flags, cwd=cwd) as process:
             for line in process.stdout:
+                if cancel is not None and cancel.is_set():
+                    process.terminate()
+                    process.wait(timeout=10)
+                    raise ValueError('公開準備を中断しました。')
                 if line.startswith("out_time_us="):
                     try:
                         seconds = int(line.strip().split("=", 1)[1]) / 1000000
@@ -110,29 +151,84 @@ def run_local_clip(request, emit):
             parts = []
             elapsed = 0
             for index, (start, end) in enumerate(intervals):
-                part = temporary if len(intervals) == 1 else Path(work) / f"part-{index:03d}.mkv"
+                part = temporary if len(intervals) == 1 and not ending else Path(work) / f"part-{index:03d}.mkv"
                 command = base + ["-ss", str(start), "-i", str(source), "-t", str(end-start),
                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                                   "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                                  "-c:a", "aac" if len(intervals) == 1 else "pcm_s16le"]
-                subs = write_ass(Path(work) / 'captions.ass', request.captions, start, end, caption_width)
-                overlay = icon_filter(Path(work), request.captions, start, end)
+                                  "-c:a", "aac" if len(intervals) == 1 and not ending else "pcm_s16le"]
+                if has_music:
+                    command += ["-ar", "48000", "-ac", "2"]
+                title_card = index == title_index
+                captions = request.captions
+                if index < len(intro.get('ids', [])):
+                    captions = dict(request.captions, rows=[by_id[intro['ids'][index]]])
+                if title_card:
+                    captions = {'mode': 'ja', 'position': 'top', 'size': 44,
+                                'titleDescription': intro_text(request.captions, 'description'),
+                                'titleLayout': title_plan,
+                                'rows': [{'start': start, 'end': end, 'ja': title, 'en': ''}]}
+
+                subs = write_ass(Path(work) / 'captions.ass', captions, start, end,
+                                 caption_width, centered=title_card)
+                overlay = icon_filter(Path(work), captions, start, end, caption_width)
+                graph = ''
+                video = '[0:v:0]'
+                icons = []
                 if overlay:
                     graph, video, icons = overlay
                     before_output = command.index('-t')
                     command[before_output:before_output] = [arg for icon in icons for arg in ('-i', icon)]
                     if subs:
-                        graph += f';{video}ass=captions.ass[out]'
-                        video = '[out]'
-                    (Path(work) / 'overlay.txt').write_text(graph, encoding='utf-8')
-                    command[command.index('0:v:0')] = video
-                    command += ['-filter_complex_script', 'overlay.txt']
+                        graph = '[0:v:0]ass=captions.ass[captioned];' + graph.replace('[0:v:0]', '[captioned]')
                 elif subs:
-                    command += ["-vf", "ass=captions.ass"]
+                    graph = '[0:v:0]ass=captions.ass[captioned]'
+                    video = '[captioned]'
+                if has_music and (index < len(opening) or not has_audio):
+                    audio_index = len(icons)+1
+                    before_output = command.index('-t')
+                    command[before_output:before_output] = [
+                        '-stream_loop', '-1', '-ss', str(elapsed if index < len(opening) else 0),
+                        '-i', str(music)]
+                    volume = .20 if index < len(opening) else 0
+                    remaining = sum(b-a for a, b in opening)-elapsed
+                    fade_duration = min(1, sum(b-a for a, b in opening))
+                    if index < len(opening):
+                        volume *= min(1, remaining/fade_duration)
+                        fade = f',afade=t=out:st={max(0, remaining-fade_duration)}:d={min(fade_duration, remaining)}'
+                    else:
+                        fade = ''
+                    audio = f'[{audio_index}:a]volume={volume}{fade}[music]'
+                    if has_audio and not title_card:
+                        audio += ';[0:a][music]amix=inputs=2:duration=first:normalize=0[aout]'
+                    else:
+                        audio += ';[music]anull[aout]'
+                    graph = graph+';'+audio if graph else audio
+                    command[command.index('0:a?')] = '[aout]'
+                if graph:
+                    (Path(work) / 'overlay.txt').write_text(graph, encoding='utf-8')
+                    if video != '[0:v:0]':
+                        command[command.index('0:v:0')] = video
+                    command += ['-filter_complex_script', 'overlay.txt']
                 if len(intervals) == 1:
                     command += ["-b:a", "192k", "-movflags", "+faststart"]
                 render(command + progress + [str(part)], log, elapsed, cwd=work)
                 elapsed += end-start
+                parts.append(part)
+            if ending:
+                video_line = next((line for line in probe.stderr.splitlines() if 'Video:' in line), '')
+                dimensions = re.search(r'\b([1-9]\d+)x([1-9]\d+)\b', video_line)
+                rate = re.search(r'([\d.]+) fps', video_line)
+                if not dimensions:
+                    raise ValueError('アウトロ用の動画サイズを取得できません。')
+                width, height = map(int, dimensions.groups())
+                poster = card(Path(work) / 'outro.png', width, height)
+                part = Path(work) / 'outro.mkv'
+                render(base + ['-loop', '1', '-framerate', rate[1] if rate else '30', '-i', str(poster),
+                               '-stream_loop', '-1', '-i', str(music_path()), '-t', str(DURATION),
+                               '-map', '0:v', '-map', '1:a', '-vf', f'fade=t=in:d=0.5,fade=t=out:st={DURATION-1.2}:d=1.2',
+                               '-af', f'volume={VOLUME},afade=t=out:st={DURATION-1.2}:d=1.2',
+                               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+                               '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2'] + progress + [str(part)], log, elapsed)
                 parts.append(part)
             if len(parts) > 1:
                 manifest = Path(work) / "concat.txt"
@@ -152,6 +248,7 @@ def run_local_clip(request, emit):
                   "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if request.captions:
             result["captions"] = request.captions
+            result["render_style"] = {"english_outline": 1.5, "body_expansion": .35, "reference_height": 720, "outro_seconds": DURATION if ending else 0}
         (folder / "clip.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         return result
     finally:

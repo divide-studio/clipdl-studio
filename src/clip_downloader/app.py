@@ -195,10 +195,11 @@ class Application:
         self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
                                   self.save_settings, self.add_search_urls, self.queue_search_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
-                                       lambda record: self.analysis.open(record))
+                                       lambda record: self.analysis.open(record), cancel_clip=self.downloads.cancel)
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
         self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings,
-                                                open_clip_studio=self.library.open_clip_studio)
+                                                open_clip_studio=self.library.open_clip_studio,
+                                                export_clip=self.library.export_analysis)
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
         appearance = ttk.Frame(self.notebook, padding=18)
         self.notebook.add(appearance, text="設定")
@@ -211,6 +212,8 @@ class Application:
         ttk.Button(appearance, text="適用", command=self.apply_font_size).grid(row=0, column=2)
         ttk.Label(appearance, textvariable=self.font_size_status).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        from clip_downloader.characters import CharacterEditor
+        self.character_editor = CharacterEditor(appearance)
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)

@@ -13,9 +13,14 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from clip_downloader import release_ui
 from clip_downloader.caption_editor import CONTROLS, SCRIPT
 from clip_downloader.captions import caption_sources, caption_track, import_rows, speaker_catalog
+from clip_downloader.characters import profile_aliases
 from clip_downloader.local_clip import LocalClipRequest
+from clip_downloader.release import ReleaseManager
+from clip_downloader.speaker_colors import COLORS
+from clip_downloader.thumbnail_references import capture_reference, reference_folder, reference_path
 
 PAGE = r'''<!doctype html><html lang="ja"><meta charset="utf-8"><title>__SCREEN__</title>
 <style>
@@ -33,7 +38,7 @@ input{width:110px;padding:8px 6px;font-variant-numeric:tabular-nums}
 #status{min-height:2em}h1{font-size:20px}
 body{color-scheme:dark;font-family:"Segoe UI","Meiryo",sans-serif}
 header h1{overflow-wrap:anywhere}.views,.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.views{margin:14px 0}.views button[aria-pressed=true]{background:#274768;color:white;border-color:#76b8f1}
+.views{margin:0;flex-wrap:nowrap}.header-tools{flex-shrink:0}.views button[aria-pressed=true]{background:#274768;color:white;border-color:#76b8f1}
 .workspace{display:grid;grid-template-columns:minmax(320px,.85fr) minmax(0,1.25fr);gap:16px;align-items:start}
 .panel{min-width:0;padding:14px;border:1px solid #394353;border-radius:10px;background:#1c2430}
 .panel h2{font-size:17px;margin:12px 0}.panel fieldset{min-width:0}.toolbar{margin:12px 0}
@@ -47,10 +52,10 @@ body.preview-mode #video{max-height:76vh}.panel select{max-width:100%}
 <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
 <h1 title="__TITLE__">__SCREEN__ · __TITLE__</h1><div class="header-tools"><label>表示倍率 <select id="zoom" style="font:inherit">
 <option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option>
-</select></label><button id="fullVideo">全画面</button></div></header><div id="draft" data-state="__DRAFT__" role="status"></div>__VIEW_TABS__
+</select></label>__VIEW_TABS__<button id="fullVideo">全画面</button></div></header>__RENDER_INDICATOR__<div id="draft" data-state="__DRAFT__" role="status"></div>
 <main class="workspace"><section class="panel"><div class="video-stage"><div id="monitor"><video id="video" controls controlslist="nofullscreen" preload="metadata" src="media"></video>
-<img id="speakerIcon" alt="" hidden></div></div>
-<div class="transport"><span>現在位置</span><strong id="clock">00:00:00.0</strong><button id="back">−5秒</button><button id="forward">＋5秒</button><button id="toggle">再生</button></div>
+<div class="caption-panel" data-edge="top" hidden></div><div class="caption-panel" data-edge="bottom" hidden></div><img class="speaker-icon" data-edge="top" alt="" hidden><img class="speaker-icon" data-edge="bottom" alt="" hidden></div></div>
+<div class="transport"><span>現在位置</span><strong id="clock">00:00:00.0</strong><button id="back">−5秒</button><button id="forward">＋5秒</button><button id="toggle">再生</button>__FOLLOW_TL__</div>
 <div class="video-tools"><h2 class="editing">__RANGE_LABEL__</h2><div class="control-row">
  <div class="time-fields editing">
   <div class="time-field"><label for="start">開始</label><input id="start" value="00:00:00.0"><button id="markStart">ここから</button></div>
@@ -61,14 +66,19 @@ body.preview-mode #video{max-height:76vh}.panel select{max-width:100%}
 <section class="editing">
 __TOPIC_INPUT__
 <div class="toolbar"><button id="updateRange" disabled>選択区間を更新</button></div>
-<ol id="ranges"></ol></section><p id="summary"></p>
+<ol id="ranges"></ol></section><p id="summary"></p>__INTRO_SETTINGS__
 <div class="toolbar">__PREVIEW_BUTTON__<button id="export">切り出し開始</button></div>
 <span id="previewProgress" role="status"></span></div></section>
 __EDITOR__</main>
 __PREVIEW_DIALOG__
 <p id="status" role="status"></p><p>時刻はこのファイルの先頭から。元動画は残ります。切り出しの進捗・停止はアプリのキューで確認できます。</p>
 <script>
-const v=document.getElementById('video'),s=document.getElementById('start'),e=document.getElementById('end'),status=document.getElementById('status'),go=document.getElementById('export');
+let v=document.getElementById('video');
+let standbyVideo=null;
+const videoListeners=[];
+function bindVideo(player,type,callback){player.addEventListener(type,event=>{if(player===v)callback(event)})}
+function onVideo(type,callback){videoListeners.push([type,callback]);bindVideo(v,type,callback);if(standbyVideo)bindVideo(standbyVideo,type,callback)}
+const s=document.getElementById('start'),e=document.getElementById('end'),status=document.getElementById('status'),go=document.getElementById('export');
 const draft=document.getElementById('draft'),zoom=document.getElementById('zoom');
 const initial=JSON.parse(draft.dataset.state);
 let {revision,ranges,selected}=initial;
@@ -86,8 +96,8 @@ function saveDraft(){
   xhr.send(JSON.stringify({revision,ranges,selected,...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
   if(xhr.status!==200)throw Error(xhr.responseText?JSON.parse(xhr.responseText).error:'アプリとの接続を確認してください。');
   revision=JSON.parse(xhr.responseText).revision;
-  draft.textContent='';
- }catch(err){draft.textContent='下書きを保存できませんでした。'+err.message}
+  draft.textContent='';return true;
+ }catch(err){draft.textContent='下書きを保存できませんでした。'+err.message;return false}
 }
 zoom.onchange=()=>{applyZoom();saveDraft()};
 s.oninput=e.oninput=saveDraft;
@@ -121,33 +131,35 @@ if(initial.analysisRange && !revision){
 }
 if(initial.start!==undefined){
  s.value=initial.start;e.value=initial.end;zoom.value=initial.zoom;applyZoom();
- draft.textContent='編集中の区間を復元しました。';
+
 }
 renderRanges(false);
-v.addEventListener('loadedmetadata',()=>{
+onVideo('loadedmetadata',()=>{
  if(initial.end===undefined && !initial.analysisRange)e.value=fmt(Math.min(30,v.duration));
  if(selected>=0)v.currentTime=ranges[selected][0];
  else if(initial.analysisRange)v.currentTime=initial.analysisRange[0];
 });
-v.addEventListener('timeupdate',()=>{document.getElementById('clock').textContent=fmt(v.currentTime);if(stopAt!==null&&v.currentTime>=stopAt){const end=stopAt;stopAt=null;v.pause();v.currentTime=end}});
-v.addEventListener('error',()=>{status.textContent='この形式を内蔵プレーヤーで再生できません。一覧の右クリックから「時刻入力でクリップ」をお試しください。'});
+onVideo('timeupdate',()=>{document.getElementById('clock').textContent=fmt(v.currentTime);if(stopAt!==null&&v.currentTime>=stopAt){const end=stopAt;stopAt=null;v.pause();v.currentTime=end}});
+onVideo('error',()=>{status.textContent='この形式を内蔵プレーヤーで再生できません。一覧の右クリックから「時刻入力でクリップ」をお試しください。'});
 const toggle=document.getElementById('toggle');
 function syncToggle(){toggle.textContent=v.paused?'再生':'停止'}
-v.addEventListener('play',syncToggle);v.addEventListener('pause',syncToggle);v.addEventListener('ended',syncToggle);
+onVideo('play',syncToggle);onVideo('pause',syncToggle);onVideo('ended',syncToggle);
 toggle.onclick=async()=>{try{if(v.paused){await v.play()}else{v.pause()}}catch(err){status.textContent=err.message}};
 document.getElementById('back').onclick=()=>{stopAt=null;v.currentTime=Math.max(0,v.currentTime-5)};
 document.getElementById('forward').onclick=()=>{stopAt=null;v.currentTime=Math.min(v.duration,v.currentTime+5)};
 document.getElementById('markStart').onclick=()=>{s.value=fmt(v.currentTime);saveDraft()};
 document.getElementById('markEnd').onclick=()=>{e.value=fmt(v.currentTime);saveDraft()};
 document.getElementById('range').onclick=async()=>{try{let [a,b]=bounds();stopAt=b;v.currentTime=a;await v.play()}catch(err){status.textContent=err.message}};
-go.onclick=async()=>{try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track??undefined})});let data=await r.json();if(!r.ok)throw Error(data.error);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。アプリのキューで進捗を確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
+go.onclick=async()=>{if(typeof renderId!=='undefined'&&renderId){status.textContent='進行中の書き出しを完了またはキャンセルしてください。';return}try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track??undefined})});let data=await r.json();if(!r.ok)throw Error(data.error);if(typeof monitorRender==='function')monitorRender(data.id);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。進捗は画面上部とアプリのキューで確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
 const el=id=>document.getElementById(id);
 document.addEventListener('keydown',event=>{
  if(event.code!=='Space'||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||
     event.target.closest?.('input,textarea,select,[contenteditable="true"],[role="textbox"]'))return;
  event.preventDefault();
  if(event.repeat)return;
+ if(el('referenceDialog')?.open)return;
  const player=el('previewDialog')?.open?el('finishedVideo'):v;
+ if(player===v&&(document.body.classList.contains('preview-mode')||(typeof outroActive!=='undefined'&&outroActive))){el('toggle').click();return}
  if(player.paused)player.play().catch(err=>{status.textContent=err.message});else player.pause();
 },true);
 el('fullVideo').onclick=()=>document.fullscreenElement?document.exitFullscreen():el('monitor').requestFullscreen();
@@ -159,16 +171,34 @@ def editor_page(studio):
     screen = 'ClipStudio' if studio else '範囲クリップ'
     page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間編集' if studio else '切り出す区間')
     for key, markup in {
+        '__FOLLOW_TL__': '<button id="followTL" class="editing">再生中のTLへ移動</button><button id="thumbnailReference" class="preview-only">サムネ参考</button>',
         '__VIEW_TABS__': '<nav class="views" aria-label="画面レイアウト"><button id="editView" aria-pressed="true">字幕編集・トピック作成</button>\n<button id="previewView" aria-pressed="false">プレビュー</button></nav>',
-        '__TOPIC_INPUT__': '<label>トピック名 <input id="topicName" maxlength="100" placeholder="任意"></label>',
-        '__PREVIEW_BUTTON__': '<button id="previewCut">完成プレビュー</button>',
+        '__TOPIC_INPUT__': '<label>トピック名 <input id="topicName" maxlength="100" placeholder="任意"></label><button id="allClip">クリップ全て</button>',
+        '__INTRO_SETTINGS__': '<fieldset id="introSettings" class="editing"><legend>イントロ設定</legend>'
+            '<label>イントロタイトル（4秒）<input id="introTitle" maxlength="32" placeholder="日本語・空欄で省略"></label>'
+            '<label>イントロ解説<textarea id="introDescription" maxlength="80" rows="2" placeholder="タイトルの下に表示"></textarea></label>'
+            '<label>イントロTL番号<input id="introTL" placeholder="例 3, 8, 12"></label>'
+            '<button id="translateIntro">イントロ・選択TLをまとめて英語化</button>'
+            '<details id="introEnglish"><summary>英語の確認・編集</summary>'
+            '<label>イントロタイトル（英語）<textarea id="introTitleEn" maxlength="64" rows="2"></textarea></label>'
+            '<label>イントロ解説（英語）<textarea id="introDescriptionEn" maxlength="160" rows="2"></textarea></label>'
+            '</details></fieldset>',
+        '__RENDER_INDICATOR__': '<div id="renderIndicator" hidden style="flex-shrink:0;padding:6px 10px;border:1px solid #596477;border-radius:6px"><span id="renderStatus" role="status"></span> <progress id="renderProgress" max="100" style="width:180px;max-width:40%;vertical-align:middle"></progress></div>',
+        '__PREVIEW_BUTTON__': '<label><input id="includeOutro" type="checkbox" style="width:auto">アウトロを追加（6秒）</label><button id="instantPreview">イントロから再生</button><button id="previewCut">完成プレビュー</button><button id="cancelRender" disabled>書き出しをキャンセル</button>',
         '__EDITOR__': '<section class="panel editing">' + CONTROLS + '</section>',
-        '__PREVIEW_DIALOG__': '<dialog id="previewDialog"><button id="closePreview">閉じる</button><video id="finishedVideo" controls></video></dialog>',
+        '__PREVIEW_DIALOG__': '<dialog id="referenceDialog"><button id="closeReferences">閉じる</button><h2>サムネ参考</h2>'
+            '<p>元動画の時刻を指定してPNGを保存します。</p><label>時刻（秒）<input id="referenceTime" type="number" min="0" step="0.01"></label>'
+            '<button id="captureReference">この時刻を登録・保存</button><button id="openReferences">保存フォルダーを開く</button>'
+            '<p id="referenceStatus" role="status"></p><p id="referencePath"></p><div id="referenceList"></div></dialog>'
+            '<dialog id="previewDialog"><button id="closePreview">閉じる</button><video id="finishedVideo" controls></video></dialog>',
     }.items():
         page = page.replace(key, markup if studio else '')
     if not studio:
         page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
-    return page.replace('__CAPTION_SCRIPT__', SCRIPT if studio else 'const track=null;')
+    if studio:
+        page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
+        page = page.replace('<p id="status"', release_ui.HTML+'<p id="status"')
+    return page.replace('__CAPTION_SCRIPT__', SCRIPT+release_ui.SCRIPT if studio else 'const track=null;')
 
 
 class PreviewServer:
@@ -176,7 +206,11 @@ class PreviewServer:
         self.draft_db = draft_db or (Path(os.environ.get('LOCALAPPDATA', Path.home()))
                                      / 'ClipDownloader' / 'clip-drafts.db')
         self.sources = {}
+        self.releases = {}
+        self.release_lock = threading.Lock()
         self.results = {}
+        self.jobs = {}
+        self.cancellations = queue.SimpleQueue()
         self.preview_folder = tempfile.TemporaryDirectory(prefix='clip-preview-')
         self.pending = queue.SimpleQueue()
         owner = self
@@ -205,11 +239,24 @@ class PreviewServer:
                 if record is None:
                     self.send_error(404)
                     return
+                if action == 'release-status':
+                    self.reply(200, owner.release(record).status())
+                    return
                 if action == 'speakers':
                     try:
                         self.reply(200, speaker_catalog(record['caption_path']))
                     except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
                         self.reply(400, {'error': str(error)})
+                    return
+                if action.startswith('job-status/'):
+                    key = action[11:]
+                    if key not in record.get('job_ids', set()):
+                        self.send_error(404)
+                        return
+                    job = owner.jobs.get(key)
+                    error = owner.results.get(key, {}).get('error')
+                    self.reply(200, {'state': job.state if job else ('error' if error else 'pending'),
+                                     'progress': job.progress if job else (error or '受付中')})
                     return
                 if action.startswith('result/'):
                     job = record['previews'].get(action[7:])
@@ -234,6 +281,9 @@ class PreviewServer:
                                 draft.update({k: old[k] for k in ('ranges', 'selected', 'start', 'end', 'zoom') if k in old})
                         if record['subtitles']:
                             draft['analysisRange'] = record['analysis_range']
+                        if record['studio']:
+                            draft['speakerColors'] = COLORS
+                            draft['characters'] = profile_aliases()
                         if record['initial_track'] is not None:
                             draft.setdefault('captions', record['initial_track'])
                     except (OSError, sqlite3.Error) as error:
@@ -251,12 +301,44 @@ class PreviewServer:
                     self.wfile.write(body)
                     return
                 media = record['path']
-                if action.startswith('render/'):
+                if action.startswith('release-asset/'):
+                    bundle = owner.release(record).status()['bundle']
+                    name = action[14:].split('?', 1)[0]
+                    media = bundle.get(name) if name in ('video', 'thumbnail') else bundle.get('cc', {}).get(name)
+                    if not media:
+                        self.send_error(404)
+                        return
+                elif action.startswith('render/'):
                     job = record['previews'].get(action[7:])
                     if job is None or job.state != 'done':
                         self.send_error(404)
                         return
                     media = job.terminal['result']['output']
+                elif action == 'outro-card':
+                    from clip_downloader.outro import card
+                    media = Path(owner.preview_folder.name) / 'outro.png'
+                    if not media.exists():
+                        card(media)
+                elif action == 'outro-music':
+                    from clip_downloader.outro import music_path
+                    media = music_path()
+                    if not media.exists():
+                        self.send_error(404)
+                        return
+                elif action == 'intro-music':
+                    media = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/opening-bgm.ogg'
+                    if not media.is_file():
+                        self.send_error(404)
+                        return
+                elif action.startswith('thumbnail/'):
+                    try:
+                        media = reference_path(record['path'], record['directory'], float(action[10:]))
+                    except (ValueError, OSError):
+                        self.send_error(404)
+                        return
+                    if not media.is_file():
+                        self.send_error(404)
+                        return
                 elif action != 'media':
                     self.send_error(404)
                     return
@@ -277,7 +359,7 @@ class PreviewServer:
                                 self.send_error(416)
                                 return
                         self.send_response(206 if range_header else 200)
-                        self.send_header('Content-Type', 'video/mp4')
+                        self.send_header('Content-Type', ('image/jpeg' if name == 'thumbnail' else 'video/mp4' if name == 'video' else 'text/plain; charset=utf-8') if action.startswith('release-asset/') else 'image/png' if action.startswith('thumbnail/') or action == 'outro-card' else 'audio/mpeg' if action == 'outro-music' else 'audio/ogg' if action == 'intro-music' else 'video/mp4')
                         self.send_header('Accept-Ranges', 'bytes')
                         self.send_header('Content-Length', str(end-start+1))
                         if range_header:
@@ -297,7 +379,7 @@ class PreviewServer:
             def do_POST(self):
                 record, action = self.source()
                 origin = self.headers.get('Origin')
-                if record is None or action not in ('clip', 'draft', 'preview') or origin not in (None, owner.origin):
+                if record is None or action not in ('clip', 'draft', 'preview', 'english', 'cancel', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
                     self.send_error(403)
                     return
                 try:
@@ -305,6 +387,48 @@ class PreviewServer:
                     if not 0 < size <= 8 * 1024 * 1024 or self.headers.get('Content-Type') != 'application/json':
                         raise ValueError('不正なリクエストです。')
                     data = json.loads(self.rfile.read(size))
+                    if action.startswith('release-'):
+                        if not record['studio']:
+                            raise ValueError('ClipStudioで公開準備を開いてください。')
+                        manager = owner.release(record)
+                        operation = action[8:]
+                        if operation == 'cancel':
+                            manager.cancel.set()
+                        elif operation == 'folder':
+                            if not manager.root.is_dir():
+                                raise ValueError('素材を準備してから開いてください。')
+                            os.startfile(str(manager.root))
+                        else:
+                            if operation == 'prepare' and any(job.state not in ('done', 'error', 'cancelled') for job in owner.jobs.values()):
+                                raise ValueError('キューの書き出しが完了してから実行してください。')
+                            manager.start(operation, data)
+                        self.reply(200, {'accepted': True})
+                        return
+                    if action == 'thumbnail':
+                        self.reply(200, capture_reference(record['path'], record['directory'], data.get('time')))
+                        return
+                    if action == 'thumbnail-folder':
+                        folder = reference_folder(record['path'], record['directory'])
+                        if not folder.is_dir():
+                            raise ValueError('参考画像を保存してから開いてください。')
+                        os.startfile(str(folder))
+                        self.reply(200, {'opened': True})
+                        return
+                    if action == 'cancel':
+                        key = data.get('id')
+                        if key not in record.setdefault('job_ids', set()):
+                            raise ValueError('停止する書き出しが見つかりません。')
+                        owner.cancellations.put(key)
+                        self.reply(200, {'requested': True})
+                        return
+                    if action == 'intro-layout':
+                        from clip_downloader.captions import caption_track, intro_layout
+                        self.reply(200, intro_layout(caption_track(data.get('captions')), float(data.get('width', 1280))))
+                        return
+                    if action == 'english':
+                        from clip_downloader.english import translate_rows
+                        self.reply(200, {'english': translate_rows(data.get('rows'))})
+                        return
                     if action == 'draft':
                         revision = owner.save_draft(record['draft_key'], data)
                         if revision is None:
@@ -312,6 +436,8 @@ class PreviewServer:
                         else:
                             self.reply(200, {'revision': revision})
                         return
+                    if owner.release(record).status()['busy']:
+                        raise ValueError('公開準備の完了または停止を待ってください。')
                     pairs = data.get('ranges', [[data.get('start'), data.get('end')]])
                     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
                         raise ValueError('区間は1〜100件で指定してください。')
@@ -326,6 +452,7 @@ class PreviewServer:
                     self.reply(400, {'error': str(error)})
                     return
                 key = secrets.token_urlsafe(18)
+                record.setdefault('job_ids', set()).add(key)
                 owner.results[key] = {'done': False}
                 owner.pending.put((key, request, record if action == 'preview' else None))
                 self.reply(202, {'id': key})
@@ -333,6 +460,13 @@ class PreviewServer:
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.origin = f'http://127.0.0.1:{self.server.server_port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def release(self, record):
+        with self.release_lock:
+            key = record['draft_key']
+            if key not in self.releases:
+                self.releases[key] = ReleaseManager(record)
+            return self.releases[key]
 
     def load_draft(self, key):
         empty = {'revision': 0, 'ranges': [], 'selected': -1}
@@ -411,14 +545,15 @@ class PreviewServer:
                              'source_url': record.get('source_url', '')}
         return f'{self.origin}/{key}/'
 
-    def poll(self, submit):
+    def poll(self, submit, cancel=None):
         while True:
             try:
                 key, request, *preview = self.pending.get_nowait()
             except queue.Empty:
-                return
+                break
             try:
                 job = submit(request)
+                self.jobs[key] = job
                 if preview and preview[0] is not None:
                     renders = preview[0]['previews']
                     for old_key, old_job in list(renders.items()):
@@ -435,7 +570,18 @@ class PreviewServer:
             except (ValueError, OSError) as error:
                 self.results[key] = {'error': str(error)}
 
+        while True:
+            try:
+                key = self.cancellations.get_nowait()
+            except queue.Empty:
+                break
+            job = self.jobs.get(key)
+            if job is not None and cancel is not None:
+                cancel(job)
+
     def close(self):
+        for manager in self.releases.values():
+            manager.cancel.set()
         self.server.shutdown()
         self.server.server_close()
         self.preview_folder.cleanup()

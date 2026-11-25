@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageFont, ImageOps
 
+from clip_downloader.speaker_colors import COLORS
+
 
 def caption_track(data):
     if data is None:
@@ -19,6 +21,37 @@ def caption_track(data):
     if (mode not in ('off', 'ja', 'en', 'both') or position not in ('top', 'bottom')
             or size not in (26, 34, 44)):
         raise ValueError('字幕の表示設定を確認してください。')
+    if not isinstance(data.get('showIcons', True), bool):
+        raise TypeError('アイコン表示の設定を確認してください。')
+    points = data.get('thumbnail_reference_times', [])
+    if (not isinstance(points, list) or len(points) > 100
+            or any(type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= 1e9 for t in points)):
+        raise ValueError('サムネ参考ポイントは有効な時刻を100件以内で指定してください。')
+    positions = data.get('speakerPositions', {})
+    if (not isinstance(positions, dict) or len(positions) > 256
+            or any(not isinstance(name, str) or len(name) > 80 or value not in ('top', 'bottom')
+                   for name, value in positions.items())):
+        raise ValueError('話者の字幕位置を確認してください。')
+    characters = data.get('characters', {})
+    if not isinstance(characters, dict) or len(characters) > 1024:
+        raise ValueError('キャラクター設定が不正です。')
+    for name, entry in characters.items():
+        if (not isinstance(name, str) or not isinstance(entry, dict)
+                or not re.fullmatch(r'#[0-9a-fA-F]{6}', entry.get('color', ''))
+                or any(not isinstance(entry.get(k), str) or len(entry[k]) > 80 for k in ('ja', 'en'))):
+            raise ValueError('キャラクター名または色が不正です。')
+    intro = data.get('intro', {'title': '', 'ids': []})
+    if (not isinstance(intro, dict) or not isinstance(intro.get('title'), str)
+            or not isinstance(intro.get('description', ''), str)
+            or len(intro.get('description', '')) > 1000
+            or any(not isinstance(intro.get(k, ''), str) or len(intro.get(k, '')) > 4000
+                   for k in ('title_en', 'description_en'))
+            or len(intro['title']) > 200 or not isinstance(intro.get('ids'), list)
+            or len(intro['ids']) > 10
+            or any(not isinstance(value, str) or len(value) > 80 for value in intro['ids'])):
+        raise ValueError('イントロのタイトルまたはTL指定を確認してください。')
+    if not isinstance(data.get('outro', False), bool):
+        raise TypeError('アウトロ設定が不正です。')
     rows = data['rows']
     if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError('字幕は1万件までです。')
@@ -125,37 +158,174 @@ def wrapped_caption(text, font, width):
     return '\n'.join(lines)
 
 
-def write_ass(path, track, start, end, width=1280):
+def panel_path(width, height, radius=18.667):
+    r = min(radius, width/2, height/2)
+    k = r*.55228475
+    return (f'm {r} 0 l {width-r} 0 b {width-r+k} 0 {width} {r-k} {width} {r} '
+            f'l {width} {height-r} b {width} {height-r+k} {width-r+k} {height} {width-r} {height} '
+            f'l {r} {height} b {r-k} {height} 0 {height-r+k} 0 {height-r} '
+            f'l 0 {r} b 0 {r-k} {r-k} 0 {r} 0')
+
+
+def intro_text(track, key):
+    intro = track.get('intro', {})
+    ja, en = intro.get(key, ''), intro.get(key + '_en', '')
+    if track['mode'] == 'en':
+        return en or ja
+    if track['mode'] == 'both':
+        return '\n'.join(value for value in (en, ja) if value)
+    return ja
+
+
+INTRO_LIMITS = {'title': 32, 'description': 80, 'title_en': 64, 'description_en': 160}
+
+
+def title_layout(title, description, width):
+    if not math.isfinite(width) or not 200 <= width <= 10000:
+        raise ValueError('動画の縦横比を確認してください。')
+    for size in range(44, 31, -1):
+        body_size = max(24, round(size * .64))
+        heading = wrapped_caption(title, caption_font(size), width*.76)
+        body = wrapped_caption(description, caption_font(body_size), width*.76) if description else ''
+        heading_height = len(heading.splitlines())*size*1.25
+        body_height = len(body.splitlines())*body_size*1.3 if body else 0
+        total = heading_height + (24 if body else 0) + body_height
+        if total <= 480:
+            return {'title': heading, 'description': body, 'size': size, 'bodySize': body_size,
+                    'titleY': (720-total)/2, 'bodyY': (720-total)/2+heading_height+24,
+                    'width': width}
+    raise ValueError('イントロが枠に収まりません。タイトル・解説または改行を減らしてください。')
+
+
+def intro_layout(track, width):
+    if not isinstance(track, dict):
+        raise TypeError('イントロ設定を確認してください。')
+    intro = track.get('intro', {})
+    labels = {'title': '日本語タイトル', 'description': '日本語解説',
+              'title_en': '英語タイトル', 'description_en': '英語解説'}
+    for key, limit in INTRO_LIMITS.items():
+        if len(intro.get(key, '')) > limit:
+            raise ValueError(f'{labels[key]}は{limit}文字以内にしてください（現在{len(intro[key])}文字）。')
+    return title_layout(intro_text(track, 'title'), intro_text(track, 'description'), width)
+
+
+def row_languages(track, row):
+    if row.get('commentary_only') and track['mode'] in ('both', 'en'):
+        return ('en',) if row.get('en', '').strip() else ('ja',)
+    return ('en', 'ja') if track['mode'] == 'both' else (track['mode'],)
+
+
+def display_rows(track):
+    """End a caption when the next visible caption in its lane begins."""
+    lanes = {True: [], False: []}
+    if track['mode'] == 'off':
+        return []
+    for row in track['rows']:
+        if not any(row.get(lang, '').strip() for lang in row_languages(track, row)):
+            continue
+        top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
+        lanes[top].append(row)
+    result = []
+    for rows in lanes.values():
+        rows = sorted(rows, key=lambda row: row['start'])
+        for i, row in enumerate(rows):
+            end = min(row['end'], rows[i+1]['start']) if i+1 < len(rows) else row['end']
+            if end > row['start']:
+                result.append(dict(row, end=end))
+    return result
+
+
+def caption_lines(track, row, width):
+    """Measure each language at its actual size, before allocating the panel."""
+    spoken = bool(track.get('icons', {}).get(row.get('speaker'))) and track.get('showIcons', True)
+    available = width * (.624 if spoken else .684) - 4
+    lines = []
+    for lang in row_languages(track, row):
+        if not row.get(lang, '').strip():
+            continue
+        size = track['size'] * (.75 if lang == 'ja' and track['mode'] == 'both' else 1)
+        font = caption_font(round(size))
+        # libass sizes Meiryo by ascent+descent; Pillow/CSS use its em size.
+        # Convert measurements, not the rendered font size, to center the actual glyphs.
+        ascent, descent = font.getmetrics()
+        metric_scale = size / (ascent + descent)
+        for text in wrapped_caption(row[lang], font, available).split('\n'):
+            lines.append({'text': text, 'lang': lang, 'size': size,
+                          'width': font.getlength(text)*metric_scale, 'height': size})
+    return lines
+
+
+def write_ass(path, track, start, end, width=1280, *, centered=False):
     if not track or track['mode'] == 'off':
         return False
+    scale = 1
     alignment = 8 if track['position'] == 'top' else 2
     events = []
-    languages = ('ja', 'en') if track['mode'] == 'both' else (track['mode'],)
-    for row in track['rows']:
+    for row in display_rows(track):
         a, b = max(start, row['start']) - start, min(end, row['end']) - start
+        if centered:
+            if b <= a:
+                continue
+            layout = track.get('titleLayout') or title_layout(row['ja'], track.get('titleDescription', ''), width)
+            prefix = f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
+            events.append(prefix + r'{\an7\pos(0,0)\bord0\shad0\1c&HFDF8EE&\1a&H61&\p1}' + f'm 0 0 l {width} 0 {width} 720 0 720')
+            events.append(prefix + r'{\an7' + f'\\pos({width*.06},72)' + r'\bord0\shad0\1c&HFFFFFF&\p1}' + panel_path(width*.88, 576, 28))
+            for text, font_size, y, spacing in [(layout['title'], layout['size'], layout['titleY'], 1.25),
+                                                (layout['description'], layout['bodySize'], layout['bodyY'], 1.3)]:
+                for line in text.splitlines():
+                    events.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
+                                  + r'{\an8' + f'\\pos({width/2},{y})\\fs{font_size}'
+                                  + r'\bord0\shad0\1c&H4F2B10&}' + ass_text(line))
+                    y += font_size*spacing
+            continue
+
         if b <= a:
             continue
-        font = caption_font(track['size'])
-        selected = languages
-        if row.get('commentary_only') and track['mode'] == 'both':
-            selected = ('en',) if row['en'].strip() else ('ja',)
-        text = r'\N'.join(ass_text(wrapped_caption(row[lang], font, width * 0.88))
-                          for lang in selected if row[lang].strip())
-        if text and row.get('commentary_only'):
-            text = (r'{\an2}' if alignment == 8 else r'{\an8}') + text
-        if text and b > a and ass_time(a) != ass_time(b):
-            events.append(f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{text}')
+        lines = caption_lines(track, row, width)
+        if not lines or ass_time(a) == ass_time(b):
+            continue
+        spoken = bool(track.get('icons', {}).get(row.get('speaker'))) and track.get('showIcons', True)
+        text_width = max(line['width'] for line in lines)
+        text_height = sum(line['height'] for line in lines)
+        icon_size = min(width*.065, 720*.12)*scale if spoken else 0
+        panel_height = max(icon_size, text_height) + 24
+        top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
+        panel_y = 720*.04 if top else max(720*.04, 720*.96-panel_height)
+        x = width*.148
+        shape = panel_path(width*.704, panel_height, radius=18.667)
+        prefix = f'{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
+        events.append('Dialogue: 0,' + prefix + rf'{{\an7\pos({x:.3f},{panel_y:.3f})\bord0\shad0\1c&H110A06&\1a&H66&\p1}}' + shape)
+        if spoken:
+            profile = track.get('characters', {}).get(row.get('speaker'), {})
+            label = ass_text(profile.get('en') or row['speaker'])
+            color = profile.get('color', COLORS.get(row['speaker'], '#ffbd59'))
+            bgr = color[5:7]+color[3:5]+color[1:3]
+            events.append('Dialogue: 2,' + prefix + rf'{{\an8\pos({width*.208-icon_size/2:.3f},{panel_y+12+icon_size:.3f})\fs12\bord1\3c&H000000&\1c&H{bgr}&}}{label}')
+        left = width*(.228 if spoken else .158)
+        right = width*.842
+        text_x = left + max(0, (right-left-text_width)/2)
+        text_y = panel_y + (panel_height-text_height)/2
+        for line in lines:
+            color = track.get('characters', {}).get(row.get('speaker'), {}).get('color', COLORS.get(row.get('speaker'), '#ffbd59')) if line['lang'] == 'en' else '#000000'
+            bgr = color[5:7]+color[3:5]+color[1:3]
+            rim = 1.85 if line['lang'] == 'en' else 1.35
+            # Explicit per-line positions prevent ASS wrapping or mixed-size line boxes
+            # from moving the Japanese text independently of its measured background.
+            position = rf'\q2\an7\pos({text_x:.3f},{text_y:.3f})\fs{line["size"]}\1c&HFFFFFF&'
+            events.append('Dialogue: 1,' + prefix + '{' + position + rf'\3c&H{bgr}&\bord{rim}' + '}' + ass_text(line['text']))
+            events.append('Dialogue: 2,' + prefix + '{' + position + r'\3c&HFFFFFF&\bord0.35}' + ass_text(line['text']))
+            text_y += line['height']
     if not events:
         return False
     path.write_text(f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
 PlayResY: 720
-WrapStyle: 0
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Meiryo,{track['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,{alignment},{round(width*0.05)},{round(width*0.05)},30,1
+Style: Default,Meiryo,{track['size']*scale},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,0,{alignment},{round(width*0.05)},{round(width*0.05)},30,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """ + '\n'.join(events) + '\n', encoding='utf-8-sig')
@@ -200,17 +370,28 @@ def speaker_catalog(path):
     return catalog
 
 
-def icon_filter(work, track, start, end):
+def icon_filter(work, track, start, end, width=1280):
     """Combine timed speaker images with the existing source video in segment-local time."""
     filters = []
     inputs = []
     video = '[0:v:0]'
-    for index, (name, encoded) in enumerate((track or {}).get('icons', {}).items()):
-        periods = sorted((max(start, row['start'])-start, min(end, row['end'])-start)
-                         for row in track['rows'] if row.get('speaker') == name
-                         and row['start'] < end and row['end'] > start)
-        if not periods:
+    if not track or track['mode'] == 'off' or not track.get('showIcons', True):
+        return None
+    grouped = {}
+    for row in display_rows(track):
+        name = row.get('speaker')
+        if name not in track.get('icons', {}) or not any(row[k].strip() for k in row_languages(track, row)):
             continue
+        a, b = max(start, row['start'])-start, min(end, row['end'])-start
+        if b > a:
+            top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
+            lines = caption_lines(track, row, width)
+            block = max(min(width*.065,720*.12), sum(line['height'] for line in lines))
+            y = (.04 if top else max(.04,.96-(block+24)/720))+12/720
+            grouped.setdefault((name, y), []).append((a, b))
+    for index, ((name, y), periods) in enumerate(grouped.items()):
+        encoded = track['icons'][name]
+        periods.sort()
         merged = []
         for a, b in periods:
             if merged and a <= merged[-1][1]:
@@ -221,9 +402,12 @@ def icon_filter(work, track, start, end):
         filename = f'speaker-{index}.png'
         (work / filename).write_bytes(icon_bytes(encoded))
         inputs.append(filename)
+        y = f'H*{y:.8f}'
         filters.extend([f'{video}split[base{index}][ref{index}]',
-                        f'[{len(inputs)}:v][ref{index}]scale=w=rh*0.12:h=ow[badge{index}]',
-                        f"[base{index}][badge{index}]overlay=x=W*0.025:y=H*0.04:enable='{enabled}'[v{index}]"])
+                        (f"[{len(inputs)}:v]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+                        f"a='alpha(X,Y)*clip(W/2-sqrt(pow(X+0.5-W/2,2)+pow(Y+0.5-H/2,2)),0,1)'[round{index}];"
+                        f'[round{index}][ref{index}]scale=w=min(rw*0.065\\,rh*0.12):h=ow[badge{index}]'),
+                        f"[base{index}][badge{index}]overlay=x=W*0.208-w:y={y}:enable='{enabled}'[v{index}]"])
         video = f'[v{index}]'
     if not filters:
         return None

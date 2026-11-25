@@ -67,9 +67,9 @@ def _protect(data, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.cast(output_blob.pbData, ctypes.c_void_p))
 
 
-def load_token(client_id):
+def load_token(client_id, path=None):
     try:
-        data = json.loads(_protect(token_file().read_bytes(), decrypt=True))
+        data = json.loads(_protect((path or token_file()).read_bytes(), decrypt=True))
         if data.get("client_id") == client_id and data.get("refresh_token"):
             return data
     except (OSError, ValueError, UnicodeError):
@@ -77,8 +77,8 @@ def load_token(client_id):
     return None
 
 
-def save_token(data):
-    target = token_file()
+def save_token(data, path=None):
+    target = path or token_file()
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(f".{os.getpid()}.tmp")
     try:
@@ -105,7 +105,7 @@ def _post_token(params):
         raise ValueError(f"Google認証エラー: HTTP {error.code}") from error
 
 
-def authorize(client):
+def authorize(client, scope=SCOPE, path=None):
     """Open a browser and receive the authorization code on loopback."""
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
@@ -138,7 +138,7 @@ def authorize(client):
         redirect = f"http://127.0.0.1:{server.server_port}/oauth2callback"
         query = urllib.parse.urlencode({
             "client_id": client["client_id"], "redirect_uri": redirect,
-            "response_type": "code", "scope": SCOPE, "state": state,
+            "response_type": "code", "scope": scope, "state": state,
             "access_type": "offline", "prompt": "select_account consent",
             "code_challenge": challenge.decode("ascii").rstrip("="),
             "code_challenge_method": "S256",
@@ -161,18 +161,20 @@ def authorize(client):
         raise ValueError("更新用トークンを取得できませんでした。Googleのアクセス許可を確認してください。")
     token["client_id"] = client["client_id"]
     token["expires_at"] = time.time() + token.get("expires_in", 3600)
-    save_token(token)
+    token["scope"] = token.get("scope", scope)
+    save_token(token, path)
     return token
 
 
 class YouTubeAccount:
-    def __init__(self, client):
+    def __init__(self, client, token_path=None, scope=SCOPE):
+        self.token_path, self.scope = token_path, scope
         self.likes_playlist_id = None
         self.client = client
-        self.token = load_token(client["client_id"])
+        self.token = load_token(client["client_id"], token_path)
 
     def connect(self):
-        self.token = authorize(self.client)
+        self.token = authorize(self.client, self.scope, self.token_path)
 
     def _access_token(self):
         if not self.token:
@@ -186,7 +188,7 @@ class YouTubeAccount:
             })
             self.token.update(new)
             self.token["expires_at"] = time.time() + new.get("expires_in", 3600)
-            save_token(self.token)
+            save_token(self.token, self.token_path)
         return self.token["access_token"]
 
     def get(self, endpoint, **params):

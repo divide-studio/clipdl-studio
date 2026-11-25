@@ -69,9 +69,10 @@ def interval_text(record):
 
 
 class DownloadLibrary:
-    def __init__(self, notebook, directory, submit_clip, analyze=None):
+    def __init__(self, notebook, directory, submit_clip, analyze=None, cancel_clip=None):
         self.analyze = analyze
         self.submit_clip = submit_clip
+        self.cancel_clip = cancel_clip
         self.preview = None
         self.players = []
         self.root = notebook.winfo_toplevel()
@@ -179,7 +180,7 @@ class DownloadLibrary:
                 player.close()
                 self.players.remove(player)
         if self.preview:
-            self.preview.poll(self.submit_clip)
+            self.preview.poll(self.submit_clip, self.cancel_clip)
         try:
             revision, rows, error = self.results.get_nowait()
         except queue.Empty:
@@ -252,13 +253,45 @@ class DownloadLibrary:
         subtitles = analysis.with_name('result.json') if row.get('package') else analysis
         self.open_player(Path(row['source_file']), row, subtitles, studio=True)
 
+    def export_analysis(self, row, status=None):
+        """Export the same saved analysis-specific draft without creating a player."""
+        try:
+            path = Path(row['source_file'])
+            if not path.is_file():
+                raise FileNotFoundError('元動画が見つかりません。')
+            analysis = Path(row['path'])
+            subtitles = analysis.with_name('result.json') if row.get('package') else analysis
+            self.ensure_preview()
+            url = self.preview.add(path, self.directory.get(), row, subtitles=subtitles, studio=True)
+            record = self.preview.sources.pop(url.rstrip('/').rsplit('/', 1)[1])
+            draft = self.preview.load_draft(record['draft_key'])
+            captions = draft.get('captions', record['initial_track'])
+            if not captions or not captions.get('rows'):
+                raise ValueError('書き出す字幕がありません。解析結果を確認してください。')
+            captions = dict(captions, outro=captions.get('outro', True))
+            pairs = draft.get('ranges')
+            if not pairs:
+                pairs = [[parse_time(draft['start']), parse_time(draft['end'])]] if 'start' in draft else [row['range']]
+            intervals = tuple((float(a), float(b)) for a, b in pairs)
+            request = LocalClipRequest(str(path), self.directory.get(), *intervals[0],
+                                       row.get('title', path.stem), row.get('source_url', ''), intervals, captions)
+            request.validate()
+            self.submit_clip(request)
+            (status or self.status).set('保存済み設定で書き出しキューに追加しました。進捗はダウンロード・範囲書き出しで確認できます。')
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            (status or self.status).set('書き出しできません：'+str(error))
+            messagebox.showerror('書き出しできません', str(error), parent=self.frame)
+
+    def ensure_preview(self):
+        if self.preview is None:
+            self.preview = PreviewServer()
+            self.frame.winfo_toplevel().bind("<Destroy>", self.close_preview, add="+")
+
     def open_player(self, path, record, subtitles=None, *, studio=False):
         try:
             if not path.is_file():
                 raise FileNotFoundError("元動画が見つかりません。")
-            if self.preview is None:
-                self.preview = PreviewServer()
-                self.frame.winfo_toplevel().bind("<Destroy>", self.close_preview, add="+")
+            self.ensure_preview()
             url = self.preview.add(path, self.directory.get(), record, subtitles=subtitles, studio=studio)
             self.players.append(EmbeddedPlayer(url, studio=studio))
             self.status.set("アプリ内プレーヤーで範囲を指定してください。")

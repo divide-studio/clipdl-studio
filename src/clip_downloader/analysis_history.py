@@ -67,7 +67,7 @@ def read_record(path):
     if (not isinstance(data, dict) or data.get('kind') != 'whisper_analysis' or data.get('schema_version') != 1
             or not isinstance(data.get('segments'), list)
             or not re.fullmatch(r'[a-f0-9]{32}', data.get('id', ''))):
-        raise ValueError('Clip Downloaderの完成した解析JSONを選んでください。')
+        raise ValueError('ClipDL Studioの完成した解析JSONを選んでください。')
     start, end = data['analyzed_range']
     if not isinstance(data['source_file'], str) or not data['source_file'] or not all(
             isinstance(v, (int, float)) and math.isfinite(v) for v in (start, end)) or not 0 <= start < end:
@@ -321,7 +321,7 @@ class AnalysisHistory:
             ('修正結果を開く', lambda: self.open_review_report(row, status), bool(row.get('review_report'))),
             ('結果フォルダを開く', lambda: self.open_folder(row, status), True),
             ('字幕付きMP4を書き出す', lambda: self.export_clip(row, status), self.export_clip is not None and not busy),
-            ('ClipStudioで開く', lambda: self.open_clip_studio(row), self.open_clip_studio is not None),
+            ('ClipDL Studioで開く', lambda: self.open_clip_studio(row), self.open_clip_studio is not None),
         ):
             self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')
         try:

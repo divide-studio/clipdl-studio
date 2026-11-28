@@ -122,7 +122,7 @@ def authorize(client, scope=SCOPE, path=None):
             result["code"] = params.get("code", [None])[0]
             result["error"] = params.get("error", [None])[0]
             body = ("<html><meta charset='utf-8'><body>"
-                    "ClipDownloaderに戻ってください。この画面は閉じられます。</body></html>")
+                    "ClipDL Studioに戻ってください。この画面は閉じられます。</body></html>")
             encoded = body.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

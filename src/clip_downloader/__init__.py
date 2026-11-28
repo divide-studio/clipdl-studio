@@ -1,1 +1,1 @@
-"""Clip Downloader application package."""
+"""ClipDL Studio application package."""

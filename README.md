@@ -1,4 +1,6 @@
-# Clip Downloader
+# ClipDL Studio
+
+旧名称はClipDownloaderです。設定・認証・キュー・編集下書きの互換性を保つため、保存先の `%LOCALAPPDATA%\ClipDownloader` と既存の `clip-downloader` 起動コマンドは継続使用します。
 
 YouTube動画を検索・保存し、必要な場面をMP4に切り出して、日本語字幕を作成できるWindowsデスクトップアプリです。保存済み動画の編集と文字起こしはPC上で実行します。
 
@@ -8,7 +10,7 @@ YouTube動画を検索・保存し、必要な場面をMP4に切り出して、�
 - **リサーチ** — 切り抜き動画の概要欄から元配信候補を集め、リンク元のチャンネル数と切り抜き本数を確認できます。
 - **YouTubeアカウント連携** — 読み取り専用で高評価動画・追加日時・再生リストを表示します。検索結果や一覧の右クリックから動画をDLキューに追加できます。
 - **クリップ作成** — 保存済みMP4を再生しながら開始・終了を指定し、1区間を切り出したり、複数区間を好きな順で1本にまとめたりできます。
-- **日本語字幕** — faster-whisperで全編または指定範囲を文字起こしし、時刻付き字幕をSRTと解析JSONに保存します。ClipStudioでは日本語と英訳を編集し、完成プレビューと同じレイアウトでMP4に焼き込めます。
+- **日本語字幕** — faster-whisperで全編または指定範囲を文字起こしし、時刻付き字幕をSRTと解析JSONに保存します。ClipDL Studioでは日本語と英訳を編集し、完成プレビューと同じレイアウトでMP4に焼き込めます。
 - **Studio連携（任意）** — 対応する外部のVTuber Clip Studioを導入している場合は、解析履歴から字幕と素材を引き渡せます。トピック編集、翻訳、動画の公開準備は連携先Studioの機能です。
 
 ## システム要件
@@ -35,7 +37,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
 
-**ビルド済みフォルダから起動する場合**は、`ClipDownloader` フォルダ全体を展開し、中の `ClipDownloader.exe` を実行します。自分でビルドした場合は `dist\latest-build.json` で最新のEXEの場所を確認できます。
+**ビルド済みフォルダから起動する場合**は、`ClipDLStudio` フォルダ全体を展開し、中の `ClipDLStudio.exe` を実行します。自分でビルドした場合は `dist\latest-build.json` で最新のEXEの場所を確認できます。
 
 ## 最初のダウンロード
 
@@ -68,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 テストはローカルHTTPサーバーと生成した短い動画を使い、外部動画を大量取得しません。
 UIテストはWindows上で短時間ウィンドウを表示します。
-`build.ps1` は毎回 `dist\build-日時\ClipDownloader` に別版を作り、起動中のアプリを終了させません。
+`build.ps1` は毎回 `dist\build-日時\ClipDLStudio` に別版を作り、起動中のアプリを終了させません。
 最新exeのパスは `dist\latest-build.json` に記録します。
 
 ## 構成・依存

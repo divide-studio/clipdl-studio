@@ -10,8 +10,8 @@ from pathlib import Path
 def player_worker(url, events, closing, smoke=False, studio=False):
     try:
         import webview
-        title = "ClipStudio" if studio else "範囲クリップ"
-        window = webview.create_window(f"Clip Downloader — {title}", url, width=1120, height=900,
+        title = "字幕編集" if studio else "範囲クリップ"
+        window = webview.create_window(f"ClipDL Studio — {title}", url, width=1120, height=900,
                                        min_size=(760, 600))
         loaded = threading.Event()
         window.events.loaded += loaded.set
@@ -326,11 +326,11 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         time.sleep(.7)
                         if not window.evaluate_js("!el('renderIndicator').hidden && el('renderProgress').value===37 && el('renderStatus').textContent.includes('37%')"):
-                            raise RuntimeError("ClipStudioの書き出し進捗を確認できませんでした。")
+                            raise RuntimeError("ClipDL Studioの書き出し進捗を確認できませんでした。")
                         window.evaluate_js("window.renderSmokeDone=true")
                         time.sleep(.7)
                         if not window.evaluate_js("el('renderProgress').value===100 && el('renderStatus').textContent.includes('完了') && renderId===null"):
-                            raise RuntimeError("ClipStudioの書き出し完了を確認できませんでした。")
+                            raise RuntimeError("ClipDL Studioの書き出し完了を確認できませんでした。")
                         window.evaluate_js("window.fetch=window.renderSmokeFetch")
                         window.evaluate_js("""
                             resetSequence();window.outroSmokePlay=outroAudio.play;

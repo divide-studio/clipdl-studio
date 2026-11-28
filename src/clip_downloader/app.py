@@ -115,7 +115,7 @@ class Application:
         self.start_time = tk.StringVar(value="00:00:00")
         self.end_time = tk.StringVar(value="00:00:30")
         self.status = tk.StringVar(value="URLを1行に1件入力してください。")
-        root.title("Clip Downloader")
+        root.title("ClipDL Studio")
         root.geometry("960x780")
         root.minsize(780, 650)
         ttk.Style(root).configure("Main.TNotebook.Tab", padding=("6p", "2p"))
@@ -126,7 +126,7 @@ class Application:
         self.notebook.add(frame, text="ダウンロード・範囲書き出し")
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(7, weight=1)
-        ttk.Label(frame, text="Clip Downloader", font=("Segoe UI", 20)).grid(
+        ttk.Label(frame, text="ClipDL Studio", font=("Segoe UI", 20)).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
         ttk.Label(frame, text="動画URL\n1行に1件").grid(row=1, column=0, sticky="nw", padx=(0, 12))
         self.url_text = tk.Text(frame, height=4, wrap="none", undo=True)
@@ -493,7 +493,7 @@ class Application:
 
 def main():
     mp.freeze_support()
-    parser = argparse.ArgumentParser(description="Clip Downloader")
+    parser = argparse.ArgumentParser(description="ClipDL Studio")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--smoke-analysis-device", choices=("cpu", "cuda", "auto"), default="cpu", help=argparse.SUPPRESS)

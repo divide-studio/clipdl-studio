@@ -460,7 +460,7 @@ el('allClip').onclick=()=>{
  renderRanges();status.textContent='クリップの全時間をトピックに設定しました。';
 };
 // Let WebView2 keep captions on the media clock during playback, seeking and fullscreen.
-const liveTrack=v.addTextTrack('captions','ClipStudio');
+const liveTrack=v.addTextTrack('captions','ClipDL Studio');
 let liveCues=[];
 let displayEnds=new Map();
 function updateCueSize(){

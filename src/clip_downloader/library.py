@@ -124,7 +124,7 @@ class DownloadLibrary:
         self.menu = Menu(self.frame, tearoff=False)
         self.menu.add_command(label="再生", command=self.play)
         self.menu.add_command(label="動画を見ながらクリップ…", command=self.preview_clip)
-        self.menu.add_command(label="ClipStudioで開く", command=lambda: self.preview_clip(studio=True))
+        self.menu.add_command(label="ClipDL Studioで開く", command=lambda: self.preview_clip(studio=True))
         self.menu.add_command(label="時刻入力でクリップ…", command=self.clip_dialog)
         if analyze:
             self.menu.add_command(label="文字起こし・範囲解析…", command=self.analyze_selected)

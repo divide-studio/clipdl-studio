@@ -73,7 +73,7 @@ class CharacterEditor:
         ttk.Button(self.frame, text='アイコンを選ぶ', command=self.choose_icon).grid(row=4, column=2)
         ttk.Button(self.frame, text='新規追加', command=self.new).grid(row=5, column=1)
         ttk.Button(self.frame, text='保存', command=self.save).grid(row=5, column=2)
-        self.status = tk.StringVar(value='保存後、ClipStudioを開き直すと反映されます。')
+        self.status = tk.StringVar(value='保存後、ClipDL Studioを開き直すと反映されます。')
         ttk.Label(self.frame, textvariable=self.status).grid(row=6, column=1, columnspan=3, sticky='w')
         self.refresh()
 
@@ -139,6 +139,6 @@ class CharacterEditor:
             self.key = key
             self.refresh()
             self.list.selection_set(key)
-            self.status.set('保存しました。ClipStudioを開き直すと反映されます。')
+            self.status.set('保存しました。ClipDL Studioを開き直すと反映されます。')
         except (OSError, ValueError, KeyError) as error:
             self.status.set(str(error))

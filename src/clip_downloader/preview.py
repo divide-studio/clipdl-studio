@@ -168,7 +168,7 @@ __CAPTION_SCRIPT__
 
 
 def editor_page(studio):
-    screen = 'ClipStudio' if studio else '範囲クリップ'
+    screen = 'ClipDL Studio' if studio else '範囲クリップ'
     page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間編集' if studio else '切り出す区間')
     for key, markup in {
         '__FOLLOW_TL__': '<button id="followTL" class="editing">再生中のTLへ移動</button><button id="thumbnailReference" class="preview-only">サムネ参考</button>',
@@ -389,7 +389,7 @@ class PreviewServer:
                     data = json.loads(self.rfile.read(size))
                     if action.startswith('release-'):
                         if not record['studio']:
-                            raise ValueError('ClipStudioで公開準備を開いてください。')
+                            raise ValueError('ClipDL Studioで公開準備を開いてください。')
                         manager = owner.release(record)
                         operation = action[8:]
                         if operation == 'cancel':

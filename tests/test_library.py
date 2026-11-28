@@ -140,7 +140,7 @@ class LibraryGuiTests(unittest.TestCase):
             def open_editor(row):
                 with patch.object(history.menu, 'tk_popup'), patch('clip_downloader.library.EmbeddedPlayer') as player:
                     history.show_result_menu(SimpleNamespace(x_root=10, y_root=10), row, history.status)
-                    history.menu.invoke('ClipStudioで開く')
+                    history.menu.invoke('ClipDL Studioで開く')
                     url = player.call_args.args[0]
                 with urlopen(url, timeout=5) as response:
                     page = response.read().decode()

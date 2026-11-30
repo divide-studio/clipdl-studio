@@ -23,6 +23,7 @@ from clip_downloader.jobs import DownloadQueue
 from clip_downloader.library import DownloadLibrary
 from clip_downloader.research import ResearchTab
 from clip_downloader.search import VideoSearch
+from clip_downloader.stream_calendar import CalendarTab
 from clip_downloader.youtube_tab import YouTubeTab
 
 DEFAULT_FONT_SIZE = 11
@@ -194,6 +195,8 @@ class Application:
         self.notebook.insert(1, self.research.frame)
         self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
                                   self.save_settings, self.add_search_urls, self.queue_search_urls)
+        self.calendar = CalendarTab(self.notebook, settings_file().with_name("calendar.json"),
+                                    self.youtube.client_file.get, self.add_search_urls, self.queue_search_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
                                        lambda record: self.analysis.open(record), cancel_clip=self.downloads.cancel)
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
@@ -219,7 +222,7 @@ class Application:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Control-w>", self.close_from_keyboard)
         root.after(150, self.poll)
-        self.url_text.focus_set()
+        self.notebook.select(self.calendar.frame)
         self.restore_downloads()
 
     def restore_downloads(self):

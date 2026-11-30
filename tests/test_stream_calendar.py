@@ -64,6 +64,39 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 3)
         self.assertIn('offline', warnings[0])
 
+    def test_eight_slots_and_official_channels_autofill(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from clip_downloader.stream_calendar import official_channels
+        mapping = official_channels({'FUWAWA': {'ja': 'FUWAWA', 'en': 'Fuwawa Abyssgard'}})
+        self.assertIn('FUWAWA', mapping)
+        self.assertTrue(mapping['さくらみこ'].startswith('https://'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                notebook = ttk.Notebook(root)
+                with patch('clip_downloader.characters.profiles', return_value={'Custom': {}}):
+                    tab = CalendarTab(notebook, Path(directory) / 'calendar.json', lambda: '', lambda _: None, lambda _: None)
+                    tab.configure()
+                root.update()
+                self.assertEqual(len(tab.config_fields), 8)
+                pickers = [w for w in tab.dialog.winfo_children() if isinstance(w, ttk.Combobox)]
+                entries = [w for w in tab.dialog.winfo_children() if isinstance(w, ttk.Entry)
+                           and not isinstance(w, ttk.Combobox)]
+                pickers[7].set('さくらみこ')
+                pickers[7].event_generate('<<ComboboxSelected>>')
+                self.assertEqual(tab.config_fields[7][1].get(), mapping['さくらみこ'])
+                self.assertEqual(str(entries[7].cget('state')), 'readonly')
+                pickers[7].set('Custom')
+                pickers[7].event_generate('<<ComboboxSelected>>')
+                self.assertEqual(tab.config_fields[7][1].get(), '')
+                self.assertEqual(str(entries[7].cget('state')), 'normal')
+                tab.dialog.destroy()
+            finally:
+                root.destroy()
+
     def test_wheel_handles_trackpad_deltas_and_labels(self):
         import tkinter as tk
         from tkinter import ttk

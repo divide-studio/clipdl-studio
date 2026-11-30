@@ -4,6 +4,7 @@ import queue
 import re
 import threading
 import time
+import unicodedata
 import urllib.request
 import webbrowser
 from datetime import UTC, datetime, timedelta, timezone
@@ -15,6 +16,29 @@ from clip_downloader.release_store import read_json, write_json
 ZONES = {'日本時間': timezone(timedelta(hours=9)), 'タイ時間': timezone(timedelta(hours=7))}
 CHANNEL = re.compile(r'UC[A-Za-z0-9_-]{22}\Z')
 VIDEO = re.compile(r'[A-Za-z0-9_-]{11}\Z')
+
+
+MAX_FAVORITES = 8
+
+
+def official_channels(people=None):
+    catalog = read_json(Path(__file__).with_name('official-channels.json'))['channels']
+    result = {name: entry['url'] for name, entry in catalog.items()}
+    def normalize(text):
+        return ''.join(unicodedata.normalize('NFKC', text).casefold().split())
+    aliases = {}
+    for name, entry in catalog.items():
+        for alias in (name, entry.get('en', '')):
+            if alias:
+                aliases[normalize(alias)] = entry['url']
+        if entry.get('en', '').split()[:1] in (['Fuwawa'], ['Mococo']):
+            aliases[normalize(entry['en'].split()[0])] = entry['url']
+    for key, person in (people or {}).items():
+        for alias in (key, person.get('ja', ''), person.get('en', '')):
+            if normalize(alias) in aliases:
+                result[key] = aliases[normalize(alias)]
+                break
+    return result
 
 
 def bounds(days, zone, now=None):
@@ -176,7 +200,7 @@ class CalendarTab:
         picker.bind('<<ComboboxSelected>>', self.options_changed)
         self.refresh_button = ttk.Button(toolbar, text='配信情報を更新', command=self.refresh)
         self.refresh_button.pack(side='right')
-        self.config_button = ttk.Button(toolbar, text='推しを設定（最大5人）', command=self.configure)
+        self.config_button = ttk.Button(toolbar, text='推しを設定（最大8人）', command=self.configure)
         self.config_button.pack(side='right', padx=6)
         self.filters = ttk.Frame(self.frame)
         self.filters.pack(fill='x', pady=8)
@@ -264,7 +288,7 @@ class CalendarTab:
             widget.destroy()
         self.images.clear()
         self.switches = {}
-        for channel in self.state['channels']:
+        for index, channel in enumerate(self.state['channels']):
             profile = self.people.get(channel['profile'], {})
             variable = self.tk.BooleanVar(value=channel['id'] not in self.state.get('hidden', []))
             self.switches[channel['id']] = variable
@@ -278,7 +302,7 @@ class CalendarTab:
             except (OSError, ValueError):
                 pass
             self.ttk.Checkbutton(self.filters, text=channel['profile'], variable=variable,
-                                 command=self.options_changed, **options).pack(side='left', padx=4)
+                                 command=self.options_changed, **options).grid(row=index // 4, column=index % 4, sticky='w', padx=4, pady=2)
         if not self.switches:
             self.ttk.Label(self.filters, text='未登録：右上の「推しを設定」から登録できます。').pack(anchor='w')
 
@@ -380,25 +404,38 @@ class CalendarTab:
         if self.busy:
             return
         dialog = self.tk.Toplevel(self.frame)
-        dialog.title('推しの設定（最大5人）')
+        dialog.title('推しの設定（最大8人）')
         dialog.transient(self.frame.winfo_toplevel())
         dialog.grab_set()
         self.dialog = dialog
-        self.ttk.Label(dialog, text='登録済みキャラクターとYouTubeチャンネルを紐づけます。空欄の行は登録しません。').grid(
+        self.ttk.Label(dialog, text='ホロライブのタレントは選ぶだけで公式チャンネルを自動入力します。空欄は未登録です。').grid(
             row=0, column=0, columnspan=2, padx=12, pady=8)
         self.ttk.Label(dialog, text='キャラクター').grid(row=1, column=0)
-        self.ttk.Label(dialog, text='チャンネルURL / @ハンドル / UCから始まるID').grid(row=1, column=1)
+        self.ttk.Label(dialog, text='公式チャンネル（自動入力）／その他は手入力').grid(row=1, column=1)
         fields = []
         people = profiles()
-        for i in range(5):
+        official = official_channels(people)
+        choices = sorted(set(people) | set(official))
+        self.config_fields = fields
+        for i in range(MAX_FAVORITES):
             saved = self.state['channels'][i] if i < len(self.state['channels']) else {}
             who = self.tk.StringVar(value=saved.get('profile', ''))
             url = self.tk.StringVar(value=saved.get('input', saved.get('id', '')))
-            self.ttk.Combobox(dialog, textvariable=who, values=['', *people], state='readonly', width=20).grid(row=i+2, column=0, padx=10, pady=4)
-            self.ttk.Entry(dialog, textvariable=url, width=55).grid(row=i+2, column=1, padx=10, pady=4)
+            picker = self.ttk.Combobox(dialog, textvariable=who, values=['', *choices], state='readonly', width=24)
+            picker.grid(row=i+2, column=0, padx=10, pady=4)
+            entry = self.ttk.Entry(dialog, textvariable=url, width=55)
+            entry.grid(row=i+2, column=1, padx=10, pady=4)
+            def fill(_event=None, who=who, url=url, entry=entry):
+                entry.configure(state='normal')
+                url.set(official.get(who.get(), ''))
+                if who.get() in official:
+                    entry.configure(state='readonly')
+            picker.bind('<<ComboboxSelected>>', fill)
+            if who.get() in official:
+                fill()
             fields.append((who, url))
         self.config_status = self.tk.StringVar()
-        self.ttk.Label(dialog, textvariable=self.config_status, wraplength=650).grid(row=7, column=0, columnspan=2, pady=8)
+        self.ttk.Label(dialog, textvariable=self.config_status, wraplength=650).grid(row=MAX_FAVORITES+2, column=0, columnspan=2, pady=8)
         def submit():
             chosen = [(who.get(), url.get().strip()) for who, url in fields if who.get() or url.get().strip()]
             if any(not who or not url for who, url in chosen):
@@ -422,7 +459,7 @@ class CalendarTab:
             self.work('configure', resolve)
         save_button = self.ttk.Button(dialog, text='確認して保存', command=submit)
         self.config_save = save_button
-        save_button.grid(row=8, column=1, sticky='e', padx=10, pady=10)
+        save_button.grid(row=MAX_FAVORITES+3, column=1, sticky='e', padx=10, pady=10)
 
     def select(self, event):
         if self.selected:

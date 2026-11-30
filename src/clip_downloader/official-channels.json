@@ -1,0 +1,421 @@
+{
+  "source": "https://hololive.hololivepro.com/talents",
+  "checked_on": "2026-11-30",
+  "channels": {
+    "ときのそら": {
+      "en": "Tokino Sora",
+      "url": "https://www.youtube.com/channel/UCp6993wxpyDPHUpavwDFqgg",
+      "source": "https://hololive.hololivepro.com/talents/tokino-sora/"
+    },
+    "ロボ子さん": {
+      "en": "Robocosan",
+      "url": "https://www.youtube.com/channel/UCDqI2jOz0weumE8s7paEk6g",
+      "source": "https://hololive.hololivepro.com/talents/roboco-san/"
+    },
+    "アキ・ローゼンタール": {
+      "en": "Aki Rosenthal",
+      "url": "https://www.youtube.com/channel/UCFTLzh12_nrtzqBPsTCqenA",
+      "source": "https://hololive.hololivepro.com/talents/aki-rosenthal/"
+    },
+    "赤井はあと": {
+      "en": "Akai Haato",
+      "url": "https://www.youtube.com/channel/UC1CfXB_kRs3C-zaeTG3oGyg",
+      "source": "https://hololive.hololivepro.com/talents/akai-haato/"
+    },
+    "白上フブキ": {
+      "en": "Shirakami Fubuki",
+      "url": "https://www.youtube.com/channel/UCdn5BQ06XqgXoAxIhbqw5Rg",
+      "source": "https://hololive.hololivepro.com/talents/shirakami-fubuki/"
+    },
+    "夏色まつり": {
+      "en": "Natsuiro Matsuri",
+      "url": "https://youtube.com/channel/UCQ0UDLQCjY0rmuxCDE38FGg",
+      "source": "https://hololive.hololivepro.com/talents/natsuiro-matsuri/"
+    },
+    "百鬼あやめ": {
+      "en": "Nakiri Ayame",
+      "url": "https://www.youtube.com/channel/UC7fk0CB07ly8oSl0aqKkqFg",
+      "source": "https://hololive.hololivepro.com/talents/nakiri-ayame/"
+    },
+    "癒月ちょこ": {
+      "en": "Yuzuki Choco",
+      "url": "https://www.youtube.com/channel/UC1suqwovbL1kzsoaZgFZLKg",
+      "source": "https://hololive.hololivepro.com/talents/yuzuki-choco/"
+    },
+    "大空スバル": {
+      "en": "Oozora Subaru",
+      "url": "https://www.youtube.com/channel/UCvzGlP9oQwU--Y0r9id_jnA",
+      "source": "https://hololive.hololivepro.com/talents/oozora-subaru/"
+    },
+    "AZKi": {
+      "en": "AZKi",
+      "url": "https://www.youtube.com/channel/UC0TXe_LYZ4scaW2XMyi5_kw",
+      "source": "https://hololive.hololivepro.com/talents/azki/"
+    },
+    "大神ミオ": {
+      "en": "Ookami Mio",
+      "url": "https://www.youtube.com/channel/UCp-5t9SrOQwXMU7iIjQfARg",
+      "source": "https://hololive.hololivepro.com/talents/ookami-mio/"
+    },
+    "さくらみこ": {
+      "en": "Sakura Miko",
+      "url": "https://www.youtube.com/channel/UC-hM6YJuNYVAmUWxeIr9FeA",
+      "source": "https://hololive.hololivepro.com/talents/sakuramiko/"
+    },
+    "猫又おかゆ": {
+      "en": "Nekomata Okayu",
+      "url": "https://www.youtube.com/channel/UCvaTdHTWBGv3MKj3KVqJVCw",
+      "source": "https://hololive.hololivepro.com/talents/nekomata-okayu/"
+    },
+    "戌神ころね": {
+      "en": "Inugami Korone",
+      "url": "https://www.youtube.com/channel/UChAnqc_AY5_I3Px5dig3X1Q",
+      "source": "https://hololive.hololivepro.com/talents/inugami-korone/"
+    },
+    "星街すいせい": {
+      "en": "Hoshimachi Suisei",
+      "url": "https://www.youtube.com/channel/UC5CwaMl1eIgY8h02uZw7u8A",
+      "source": "https://hololive.hololivepro.com/talents/hoshimachi-suisei/"
+    },
+    "兎田ぺこら": {
+      "en": "Usada Pekora",
+      "url": "https://www.youtube.com/channel/UC1DCedRgGHBdm81E1llLhOQ",
+      "source": "https://hololive.hololivepro.com/talents/usada-pekora/"
+    },
+    "不知火フレア": {
+      "en": "Shiranui Flare",
+      "url": "https://www.youtube.com/channel/UCvInZx9h3jC2JzsIzoOebWg",
+      "source": "https://hololive.hololivepro.com/talents/shiranui-flare/"
+    },
+    "白銀ノエル": {
+      "en": "Shirogane Noel",
+      "url": "https://www.youtube.com/channel/UCdyqAaZDKHXg4Ahi7VENThQ",
+      "source": "https://hololive.hololivepro.com/talents/shirogane-noel/"
+    },
+    "宝鐘マリン": {
+      "en": "Houshou Marine",
+      "url": "https://www.youtube.com/channel/UCCzUftO8KOVkV4wQG1vkUvg",
+      "source": "https://hololive.hololivepro.com/talents/houshou-marine/"
+    },
+    "角巻わため": {
+      "en": "Tsunomaki Watame",
+      "url": "https://www.youtube.com/channel/UCqm3BQLlJfvkTsX_hvm0UmA",
+      "source": "https://hololive.hololivepro.com/talents/tsunomaki-watame/"
+    },
+    "常闇トワ": {
+      "en": "Tokoyami Towa",
+      "url": "https://www.youtube.com/channel/UC1uv2Oq6kNxgATlCiez59hw",
+      "source": "https://hololive.hololivepro.com/talents/tokoyami-towa/"
+    },
+    "姫森ルーナ": {
+      "en": "Himemori Luna",
+      "url": "https://www.youtube.com/channel/UCa9Y57gfeY0Zro_noHRVrnw",
+      "source": "https://hololive.hololivepro.com/talents/himemori-luna/"
+    },
+    "雪花ラミィ": {
+      "en": "Yukihana Lamy",
+      "url": "https://www.youtube.com/channel/UCFKOVgVbGmX65RxO3EtH3iw",
+      "source": "https://hololive.hololivepro.com/talents/yukihana-lamy/"
+    },
+    "桃鈴ねね": {
+      "en": "Momosuzu Nene",
+      "url": "https://www.youtube.com/channel/UCAWSyEs_Io8MtpY3m-zqILA",
+      "source": "https://hololive.hololivepro.com/talents/momosuzu-nene/"
+    },
+    "博衣こより": {
+      "en": "Hakui Koyori",
+      "url": "https://www.youtube.com/channel/UC6eWCld0KwmyHFbAqK3V-Rw",
+      "source": "https://hololive.hololivepro.com/talents/hakui-koyori/"
+    },
+    "風真いろは": {
+      "en": "Kazama Iroha",
+      "url": "https://www.youtube.com/channel/UC_vMYWcDjmfdpH6r4TTn1MQ",
+      "source": "https://hololive.hololivepro.com/talents/kazama-iroha/"
+    },
+    "沙花叉クロヱ": {
+      "en": "Sakamata Chloe",
+      "url": "https://www.youtube.com/channel/UCIBY1ollUsauvVi4hW4cumw",
+      "source": "https://hololive.hololivepro.com/talents/sakamata-chloe/"
+    },
+    "アユンダ・リス": {
+      "en": "Ayunda Risu",
+      "url": "https://www.youtube.com/channel/UCOyYb1c43VlX9rc_lT6NKQw",
+      "source": "https://hololive.hololivepro.com/talents/ayunda-risu/"
+    },
+    "ムーナ・ホシノヴァ": {
+      "en": "Moona Hoshinova",
+      "url": "https://www.youtube.com/channel/UCP0BspO_AMEe3aQqqpo89Dg",
+      "source": "https://hololive.hololivepro.com/talents/moona-hoshinova/"
+    },
+    "アイラニ・イオフィフティーン": {
+      "en": "Airani Iofifteen",
+      "url": "https://www.youtube.com/channel/UCAoy6rzhSf4ydcYjJw3WoVg",
+      "source": "https://hololive.hololivepro.com/talents/airani-iofifteen/"
+    },
+    "クレイジー・オリー": {
+      "en": "Kureiji Ollie",
+      "url": "https://www.youtube.com/channel/UCYz_5n-uDuChHtLo7My1HnQ",
+      "source": "https://hololive.hololivepro.com/talents/kureiji-ollie/"
+    },
+    "アーニャ・メルフィッサ": {
+      "en": "Anya Melfissa",
+      "url": "https://www.youtube.com/channel/UC727SQYUvx5pDDGQpTICNWg",
+      "source": "https://hololive.hololivepro.com/talents/anya-melfissa/"
+    },
+    "パヴォリア・レイネ": {
+      "en": "Pavolia Reine",
+      "url": "https://www.youtube.com/channel/UChgTyjG-pdNvxxhdsXfHQ5Q",
+      "source": "https://hololive.hololivepro.com/talents/pavolia-reine/"
+    },
+    "ベスティア・ゼータ": {
+      "en": "Vestia Zeta",
+      "url": "https://www.youtube.com/channel/UCTvHWSfBZgtxE4sILOaurIQ",
+      "source": "https://hololive.hololivepro.com/talents/vestia-zeta/"
+    },
+    "カエラ・コヴァルスキア": {
+      "en": "Kaela Kovalskia",
+      "url": "https://www.youtube.com/channel/UCZLZ8Jjx_RN2CXloOmgTHVg",
+      "source": "https://hololive.hololivepro.com/talents/kaela-kovalskia/"
+    },
+    "こぼ・かなえる": {
+      "en": "Kobo Kanaeru",
+      "url": "https://www.youtube.com/channel/UCjLEmnpCNeisMxy134KPwWw",
+      "source": "https://hololive.hololivepro.com/talents/kobo-kanaeru/"
+    },
+    "森カリオペ": {
+      "en": "Mori Calliope",
+      "url": "https://www.youtube.com/channel/UCL_qhgtOy0dy1Agp8vkySQg",
+      "source": "https://hololive.hololivepro.com/talents/mori-calliope/"
+    },
+    "小鳥遊キアラ": {
+      "en": "Takanashi Kiara",
+      "url": "https://www.youtube.com/channel/UCHsx4Hqa-1ORjQTh9TYDhww",
+      "source": "https://hololive.hololivepro.com/talents/takanashi-kiara/"
+    },
+    "一伊那尓栖": {
+      "en": "Ninomae Ina'nis",
+      "url": "https://www.youtube.com/channel/UCMwGHR0BTZuLsmjY_NT5Pwg",
+      "source": "https://hololive.hololivepro.com/talents/ninomae-inanis/"
+    },
+    "ワトソン・アメリア": {
+      "en": "Watson Amelia",
+      "url": "https://www.youtube.com/channel/UCyl1z3jo3XHR1riLFKG5UAg",
+      "source": "https://hololive.hololivepro.com/talents/watson-amelia/"
+    },
+    "IRyS": {
+      "en": "IRyS",
+      "url": "https://www.youtube.com/channel/UC8rcEBzJSleTkf_-agPM20g",
+      "source": "https://hololive.hololivepro.com/talents/irys/"
+    },
+    "オーロ・クロニー": {
+      "en": "Ouro Kronii",
+      "url": "https://www.youtube.com/channel/UCmbs8T6MWqUHP1tIQvSgKrg",
+      "source": "https://hololive.hololivepro.com/talents/ouro-kronii/"
+    },
+    "ハコス・ベールズ": {
+      "en": "Hakos Baelz",
+      "url": "https://www.youtube.com/channel/UCgmPnx-EEeOrZSg5Tiw7ZRQ",
+      "source": "https://hololive.hololivepro.com/talents/hakos-baelz/"
+    },
+    "シオリ・ノヴェラ": {
+      "en": "Shiori Novella",
+      "url": "https://www.youtube.com/channel/UCgnfPPb9JI3e9A4cXHnWbyg",
+      "source": "https://hololive.hololivepro.com/talents/shiori-novella/"
+    },
+    "古石ビジュー": {
+      "en": "Koseki Bijou",
+      "url": "https://www.youtube.com/channel/UC9p_lqQ0FEDz327Vgf5JwqA",
+      "source": "https://hololive.hololivepro.com/talents/koseki-bijou/"
+    },
+    "ネリッサ・レイヴンクロフト": {
+      "en": "Nerissa Ravencroft",
+      "url": "https://www.youtube.com/channel/UC_sFNM0z0MWm9A6WlKPuMMg",
+      "source": "https://hololive.hololivepro.com/talents/nerissa-ravencroft/"
+    },
+    "フワワ・アビスガード": {
+      "en": "Fuwawa Abyssgard",
+      "url": "https://www.youtube.com/channel/UCt9H_RpQzhxzlyBxFqrdHqA",
+      "source": "https://hololive.hololivepro.com/talents/fuwawa-abyssgard/"
+    },
+    "モココ・アビスガード": {
+      "en": "Mococo Abyssgard",
+      "url": "https://www.youtube.com/channel/UCt9H_RpQzhxzlyBxFqrdHqA",
+      "source": "https://hololive.hololivepro.com/talents/mococo-abyssgard/"
+    },
+    "エリザベス・ローズ・ブラッドフレイム": {
+      "en": "Elizabeth Rose Bloodflame",
+      "url": "https://www.youtube.com/channel/UCW5uhrG1eCBYditmhL0Ykjw",
+      "source": "https://hololive.hololivepro.com/talents/elizabeth-rose-bloodflame/"
+    },
+    "ジジ・ムリン": {
+      "en": "Gigi Murin",
+      "url": "https://www.youtube.com/channel/UCDHABijvPBnJm7F-KlNME3w",
+      "source": "https://hololive.hololivepro.com/talents/gigi-murin/"
+    },
+    "セシリア・イマーグリーン": {
+      "en": "Cecilia Immergreen",
+      "url": "https://www.youtube.com/channel/UCvN5h1ShZtc7nly3pezRayg",
+      "source": "https://hololive.hololivepro.com/talents/cecilia-immergreen/"
+    },
+    "ラオーラ・パンテーラ": {
+      "en": "Raora Panthera",
+      "url": "https://www.youtube.com/channel/UCl69AEx4MdqMZH7Jtsm7Tig",
+      "source": "https://hololive.hololivepro.com/talents/raora-panthera/"
+    },
+    "音乃瀬奏": {
+      "en": "Otonose Kanade",
+      "url": "https://youtube.com/@OtonoseKanade",
+      "source": "https://hololive.hololivepro.com/talents/otonose-kanade/"
+    },
+    "一条莉々華": {
+      "en": "Ichijou Ririka",
+      "url": "https://www.youtube.com/@IchijouRirika",
+      "source": "https://hololive.hololivepro.com/talents/ichijou-ririka/"
+    },
+    "儒烏風亭らでん": {
+      "en": "Juufuutei Raden",
+      "url": "https://youtube.com/@JuufuuteiRaden",
+      "source": "https://hololive.hololivepro.com/talents/juufuutei-raden/"
+    },
+    "轟はじめ": {
+      "en": "Todoroki Hajime",
+      "url": "https://www.youtube.com/@TodorokiHajime",
+      "source": "https://hololive.hololivepro.com/talents/todoroki-hajime/"
+    },
+    "響咲リオナ": {
+      "en": "Isaki Riona",
+      "url": "https://www.youtube.com/channel/UC9LSiN9hXI55svYEBrrK-tw",
+      "source": "https://hololive.hololivepro.com/talents/isaki-riona/"
+    },
+    "虎金妃笑虎": {
+      "en": "Koganei Niko",
+      "url": "https://www.youtube.com/channel/UCuI_opAVX6qbxZY-a-AxFuQ",
+      "source": "https://hololive.hololivepro.com/talents/koganei-niko/"
+    },
+    "水宮枢": {
+      "en": "Mizumiya Su",
+      "url": "https://www.youtube.com/channel/UCjk2nKmHzgH5Xy-C5qYRd5A",
+      "source": "https://hololive.hololivepro.com/talents/mizumiya-su/"
+    },
+    "輪堂千速": {
+      "en": "Rindo Chihaya",
+      "url": "https://www.youtube.com/channel/UCKMWFR6lAstLa7Vbf5dH7ig",
+      "source": "https://hololive.hololivepro.com/talents/rindo-chihaya/"
+    },
+    "綺々羅々ヴィヴィ": {
+      "en": "Kikirara Vivi",
+      "url": "https://www.youtube.com/channel/UCGzTVXqMQHa4AgJVJIVvtDQ",
+      "source": "https://hololive.hololivepro.com/talents/kikirara-vivi/"
+    },
+    "熱千めら": {
+      "en": "Achichi Mela",
+      "url": "https://www.youtube.com/@AchichiMela",
+      "source": "https://hololive.hololivepro.com/talents/achichi-mela/"
+    },
+    "宙科そぴあ": {
+      "en": "Sorashina Sopia",
+      "url": "https://www.youtube.com/@SorashinaSopia",
+      "source": "https://hololive.hololivepro.com/talents/sorashina-sopia/"
+    },
+    "鈴鳴つづり": {
+      "en": "Suzuna Tsuzuri",
+      "url": "https://www.youtube.com/@SuzunaTsuzuri",
+      "source": "https://hololive.hololivepro.com/talents/suzuna-tsuzuri/"
+    },
+    "百灯キョーコ": {
+      "en": "Hyakuto Kyoko",
+      "url": "https://www.youtube.com/@HyakutoKyoko",
+      "source": "https://hololive.hololivepro.com/talents/hyakuto-kyoko/"
+    },
+    "井月みちる": {
+      "en": "Izuki Michiru",
+      "url": "https://www.youtube.com/@holoANroom",
+      "source": "https://hololive.hololivepro.com/talents/izuki-michiru/"
+    },
+    "花園さやか": {
+      "en": "Hanazono Sayaka",
+      "url": "https://www.youtube.com/@holoANroom",
+      "source": "https://hololive.hololivepro.com/talents/hanazono-sayaka/"
+    },
+    "風白ゆき": {
+      "en": "Kazeshiro Yuki",
+      "url": "https://www.youtube.com/@holoANroom",
+      "source": "https://hololive.hololivepro.com/talents/kazeshiro-yuki/"
+    },
+    "湊あくあ": {
+      "en": "Minato Aqua",
+      "url": "https://www.youtube.com/channel/UC1opHUrw8rvnsadT-iGp7Cg",
+      "source": "https://hololive.hololivepro.com/talents/minato-aqua/"
+    },
+    "紫咲シオン": {
+      "en": "Murasaki Shion",
+      "url": "https://www.youtube.com/channel/UCXTpFs_3PqI41qX2d9tL2Rw",
+      "source": "https://hololive.hololivepro.com/talents/murasaki-shion/"
+    },
+    "天音かなた": {
+      "en": "Amane Kanata",
+      "url": "https://www.youtube.com/channel/UCZlDXzGoo7d44bwdNObFacg",
+      "source": "https://hololive.hololivepro.com/talents/amane-kanata/"
+    },
+    "桐生ココ": {
+      "en": "Kiryu Coco",
+      "url": "https://www.youtube.com/channel/UCS9uQI-jC3DE0L4IpXyvr6w",
+      "source": "https://hololive.hololivepro.com/talents/kiryu-coco/"
+    },
+    "がうる・ぐら": {
+      "en": "Gawr Gura",
+      "url": "https://www.youtube.com/channel/UCoSrY_IQQVpmIRZ9Xf-y93g",
+      "source": "https://hololive.hololivepro.com/talents/gawr-gura/"
+    },
+    "九十九佐命": {
+      "en": "Tsukumo Sana",
+      "url": "https://www.youtube.com/channel/UCsUj0dszADCGbF3gNrQEuSQ",
+      "source": "https://hololive.hololivepro.com/talents/tsukumo-sana/"
+    },
+    "セレス・ファウナ": {
+      "en": "Ceres Fauna",
+      "url": "https://www.youtube.com/channel/UCO_aKKYxn4tvrqPjcTzZ6EQ",
+      "source": "https://hololive.hololivepro.com/talents/ceres-fauna/"
+    },
+    "七詩ムメイ": {
+      "en": "Nanashi Mumei",
+      "url": "https://www.youtube.com/channel/UC3n5uGu18FoCy23ggWWp8tA",
+      "source": "https://hololive.hololivepro.com/talents/nanashi-mumei/"
+    },
+    "火威青": {
+      "en": "Hiodoshi Ao",
+      "url": "https://www.youtube.com/channel/UCMGfV7TVTmHhEErVJg1oHBQ",
+      "source": "https://hololive.hololivepro.com/talents/hiodoshi-ao/"
+    },
+    "春先のどか": {
+      "en": "Harusaki Nodoka",
+      "url": "https://www.youtube.com/@holoANroom",
+      "source": "https://hololive.hololivepro.com/talents/harusaki-nodoka/"
+    },
+    "友人A（えーちゃん）": {
+      "en": "Friend-A",
+      "url": "https://www.youtube.com/channel/UCJFZiqLMntJufDCHc6bQixg",
+      "source": "https://hololive.hololivepro.com/talents/friend-a/"
+    },
+    "獅白ぼたん": {
+      "en": "Shishiro Botan",
+      "url": "https://www.youtube.com/channel/UCUKD-uaobj9jiqB-VXt71mA",
+      "source": "https://hololive.hololivepro.com/talents/shishiro-botan/"
+    },
+    "尾丸ポルカ": {
+      "en": "Omaru Polka",
+      "url": "https://www.youtube.com/channel/UCK9V2B22uJYu3N7eR_BT9QA",
+      "source": "https://hololive.hololivepro.com/talents/omaru-polka/"
+    },
+    "ラプラス・ダークネス": {
+      "en": "La+ Darknesss",
+      "url": "https://www.youtube.com/channel/UCENwRMx5Yh42zWpzURebzTw",
+      "source": "https://hololive.hololivepro.com/talents/la-darknesss/"
+    },
+    "鷹嶺ルイ": {
+      "en": "Takane Lui",
+      "url": "https://www.youtube.com/channel/UCs9_O1tRPMQTHQ-N_L6FU2g",
+      "source": "https://hololive.hololivepro.com/talents/takane-lui/"
+    }
+  }
+}

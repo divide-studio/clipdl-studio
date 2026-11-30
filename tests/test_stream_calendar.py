@@ -64,6 +64,43 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 3)
         self.assertIn('offline', warnings[0])
 
+    def test_character_columns_and_frozen_headers_scroll_together(self):
+        import tkinter as tk
+        from tkinter import ttk
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk()
+            root.geometry('850x550')
+            try:
+                notebook = ttk.Notebook(root)
+                notebook.pack(fill='both', expand=True)
+                with patch('clip_downloader.characters.profiles', return_value={}):
+                    tab = CalendarTab(notebook, Path(directory)/'calendar.json', lambda: '', lambda _: None, lambda _: None)
+                    tab.state['channels'] = [{'id': f'channel{i}', 'profile': f'Person {i}'} for i in range(8)]
+                    tab.build_filters()
+                tab.render()
+                root.update()
+                self.assertEqual(len(tab.display_channels), 8)
+                self.assertEqual(len(tab.row_dates), 8)
+                cells = tab.grid.winfo_children()
+                self.assertEqual(len(cells), 64)
+                self.assertEqual(cells[0].place_info()['y'], cells[7].place_info()['y'])
+                self.assertGreater(int(cells[7].place_info()['x']), int(cells[0].place_info()['x']))
+                self.assertGreater(int(cells[8].place_info()['y']), int(cells[0].place_info()['y']))
+                self.assertLess(tab.canvas.xview()[1], 1)
+                tab.canvas.xview_moveto(.5)
+                tab.canvas.yview_moveto(.5)
+                root.update()
+                self.assertAlmostEqual(tab.header.xview()[0], tab.canvas.xview()[0], places=2)
+                self.assertAlmostEqual(tab.dates.yview()[0], tab.canvas.yview()[0], places=2)
+                self.assertEqual(tab.header.winfo_y(), 0)
+                self.assertEqual(tab.dates.winfo_x(), 0)
+                tab.state['hidden'] = ['channel0']
+                tab.render()
+                self.assertEqual(len(tab.display_channels), 7)
+                self.assertEqual(tab.display_channels[0]['id'], 'channel1')
+            finally:
+                root.destroy()
+
     def test_eight_slots_and_official_channels_autofill(self):
         import tkinter as tk
         from tkinter import ttk

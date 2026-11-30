@@ -212,15 +212,24 @@ class CalendarTab:
         self.wheel_tag = 'CalendarWheel' + str(id(self))
         self.wheel_remainder = 0
         self.frame.bind_class(self.wheel_tag, '<MouseWheel>', self.wheel)
-        scroll = ttk.Scrollbar(body, orient='vertical', command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scroll.set)
-        scroll.pack(side='right', fill='y')
-        self.canvas.pack(side='left', fill='both', expand=True)
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(1, weight=1)
+        self.header = tk.Canvas(body, height=42, highlightthickness=0)
+        self.dates = tk.Canvas(body, width=86, highlightthickness=0, yscrollincrement=24)
+        ttk.Label(body, text='日付 / 推し', anchor='center').grid(row=0, column=0, sticky='nsew')
+        self.header.grid(row=0, column=1, sticky='ew')
+        self.dates.grid(row=1, column=0, sticky='ns')
+        self.canvas.grid(row=1, column=1, sticky='nsew')
+        self.vscroll = ttk.Scrollbar(body, orient='vertical', command=self.canvas.yview)
+        self.hscroll = ttk.Scrollbar(body, orient='horizontal', command=self.canvas.xview)
+        self.vscroll.grid(row=1, column=2, sticky='ns')
+        self.hscroll.grid(row=2, column=1, sticky='ew')
+        self.canvas.configure(yscrollcommand=self.sync_y, xscrollcommand=self.sync_x)
         self.grid = ttk.Frame(self.canvas)
         self.window = self.canvas.create_window(0, 0, anchor='nw', window=self.grid)
-        self.grid.bind('<Configure>', lambda _: self.canvas.configure(scrollregion=self.canvas.bbox('all')))
         self.canvas.bind('<Configure>', self.resize)
-        self.canvas.bindtags((self.wheel_tag, *self.canvas.bindtags()))
+        for surface in (self.canvas, self.dates, self.header):
+            surface.bindtags((self.wheel_tag, *surface.bindtags()))
         details = ttk.LabelFrame(self.frame, text='選択した配信・切り抜き候補', padding=8)
         details.pack(fill='x')
         self.thumbnail = ttk.Label(details)
@@ -287,6 +296,7 @@ class CalendarTab:
         for widget in self.filters.winfo_children():
             widget.destroy()
         self.images.clear()
+        self.member_icons = {}
         self.switches = {}
         for index, channel in enumerate(self.state['channels']):
             profile = self.people.get(channel['profile'], {})
@@ -298,6 +308,7 @@ class CalendarTab:
                 image.thumbnail((24, 24))
                 photo = ImageTk.PhotoImage(image)
                 self.images.append(photo)
+                self.member_icons[channel['id']] = photo
                 options.update(image=photo, compound='left')
             except (OSError, ValueError):
                 pass
@@ -306,71 +317,113 @@ class CalendarTab:
         if not self.switches:
             self.ttk.Label(self.filters, text='未登録：右上の「推しを設定」から登録できます。').pack(anchor='w')
 
+    def sync_y(self, first, last):
+        self.vscroll.set(first, last)
+        self.dates.yview_moveto(first)
+
+    def sync_x(self, first, last):
+        self.hscroll.set(first, last)
+        self.header.xview_moveto(first)
+
     def resize(self, event):
-        self.canvas.itemconfigure(self.window, width=event.width)
-        for widget in self.card_widgets:
-            widget.configure(wraplength=max(65, event.width // 7 - 18))
+        if getattr(self, 'viewport_width', None) != event.width:
+            self.viewport_width = event.width
+            self.render()
 
     def wheel(self, event):
-        # Preserve small trackpad deltas; scroll consistently regardless of content height.
         self.wheel_remainder += -event.delta / 120 * 3
         steps = int(self.wheel_remainder)
         if steps:
-            self.canvas.yview_scroll(steps, 'units')
+            if getattr(event, 'state', 0) & 1:
+                self.canvas.xview_scroll(steps, 'units')
+            else:
+                self.canvas.yview_scroll(steps, 'units')
             self.wheel_remainder -= steps
         return 'break'
 
     def render(self):
+        from tkinter import font
+        old_x, old_y = self.canvas.xview()[0], self.canvas.yview()[0]
         for widget in self.grid.winfo_children():
             widget.destroy()
+        self.header.delete('all')
+        self.dates.delete('all')
         self.card_widgets = []
         zone = ZONES[self.zone.get()]
         first, last = bounds(int(self.days.get()), zone)
-        start = first - timedelta(days=first.weekday())
         today = last - timedelta(days=1)
-        channels = {x['id']: x for x in self.state['channels']}
-        by_day = {}
+        channels = [x for x in self.state['channels'] if x['id'] not in self.state.get('hidden', [])]
+        self.display_channels = channels
+        allowed = {x['id'] for x in channels}
+        by_cell = {}
         for event in self.state['events']:
-            if event['channel'] not in channels or event['channel'] in self.state.get('hidden', []):
+            if event['channel'] not in allowed:
                 continue
             stamp = datetime.fromisoformat(event['time']).astimezone(zone)
             if first <= stamp.date() <= last:
-                by_day.setdefault(stamp.date(), []).append((stamp, event))
-        for i, label in enumerate('月火水木金土日'):
-            self.grid.columnconfigure(i, weight=1, uniform='days')
-            self.ttk.Label(self.grid, text=label, anchor='center').grid(row=0, column=i, sticky='ew')
-        for index in range(((last - start).days // 7 + 1) * 7):
-            date = start + timedelta(days=index)
-            cell = self.ttk.Frame(self.grid, relief='solid', borderwidth=1, padding=4)
-            cell.grid(row=index // 7 + 1, column=index % 7, sticky='nsew', padx=1, pady=1)
-            active = first <= date <= last
-            label = f'{date.month}/{date.day}' + (' 今日' if date == today else ' 明日' if date == last else '')
-            self.ttk.Label(cell, text=label, foreground='#0867ad' if date == today else '#555555').pack(anchor='w')
-            if not active:
-                continue
-            rows = sorted(by_day.get(date, []), key=lambda x: x[0])
-            if not rows:
-                self.ttk.Label(cell, text='配信情報なし', foreground='#888888').pack(pady=16)
-            for stamp, event in rows:
-                channel = channels[event['channel']]
-                person = self.people.get(channel['profile'], {})
-                color = person.get('color', '#71b3d5')
+                by_cell.setdefault((stamp.date(), event['channel']), []).append((stamp, event))
+        count = max(1, len(channels))
+        width = max(self.frame.winfo_pixels('150p'), self.canvas.winfo_width() // count)
+        total_width = width * count
+        line = font.nametofont('TkDefaultFont', root=self.frame).metrics('linespace')
+        card_height = 5 * line + 20
+        header_height = max(42, line + 20)
+        self.header.configure(height=header_height, scrollregion=(0, 0, total_width, header_height))
+        for column, channel in enumerate(channels):
+            x = column * width
+            self.header.create_rectangle(x, 0, x+width, header_height, fill='#e5edf5', outline='#c4cdd6')
+            icon = self.member_icons.get(channel['id'])
+            if icon:
+                self.header.create_image(x+20, header_height/2, image=icon)
+            self.header.create_text(x+(40 if icon else 10), header_height/2,
+                                    text=channel['profile'], anchor='w', width=width-48, font='TkDefaultFont')
+        y = 0
+        self.row_dates = []
+        for row in range((last-first).days+1):
+            date = first + timedelta(days=row)
+            self.row_dates.append(date)
+            max_cards = max((len(by_cell.get((date, c['id']), [])) for c in channels), default=0)
+            height = max(line*3+16, max_cards * card_height + 12)
+            background = '#eaf5ff' if date == today else '#f1f3f5'
+            self.dates.create_rectangle(0, y, 86, y+height, fill=background, outline='#c4cdd6')
+            suffix = '今日' if date == today else '明日' if date == last else ''
+            label = f'{date.month}/{date.day} ({"月火水木金土日"[date.weekday()]})' + ('\n'+suffix if suffix else '')
+            self.dates.create_text(43, y+12, text=label, anchor='n', font='TkDefaultFont',
+                                   fill='#0867ad' if date == today else '#444444')
+            for column in range(count):
+                cell = self.ttk.Frame(self.grid, relief='solid', borderwidth=1, padding=5)
+                cell.place(x=column*width, y=y, width=width, height=height)
+                if not channels:
+                    self.ttk.Label(cell, text='表示する推しを選択してください。' if row == 0 else '—').pack(anchor='w')
+                    continue
+                channel = channels[column]
+                color = self.people.get(channel['profile'], {}).get('color', '#71b3d5')
                 if not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
                     color = '#71b3d5'
-                self.tk.Frame(cell, background=color, height=3).pack(fill='x', pady=(6, 0))
-                marker = '★ ' if self.state['notes'].get(event['id'], {}).get('candidate') else ''
-                title = event['title'][:28] + ('…' if len(event['title']) > 28 else '')
-                button = self.tk.Button(cell, text=f"{marker}{stamp:%H:%M} {channel['profile']}\n{event['status']}\n{title}", height=7,
-                                        anchor='w', justify='left', relief='flat', padx=3, pady=5,
-                                        wraplength=max(65, self.canvas.winfo_width() // 7 - 18),
-                                        command=lambda row=event: self.select(row))
-                button.pack(fill='x', pady=(0, 4))
-                self.card_widgets.append(button)
+                rows = sorted(by_cell.get((date, channel['id']), []), key=lambda x: x[0])
+                if not rows:
+                    self.ttk.Label(cell, text='配信情報なし', foreground='#888888').pack(anchor='w', pady=8)
+                for stamp, event in rows:
+                    marker = '★ ' if self.state['notes'].get(event['id'], {}).get('candidate') else ''
+                    title = event['title'][:38] + ('…' if len(event['title']) > 38 else '')
+                    self.tk.Frame(cell, background=color, height=3).pack(fill='x')
+                    button = self.tk.Button(cell, text=f"{marker}{stamp:%H:%M}  {event['status']}\n{title}",
+                                            height=5, anchor='nw', justify='left', relief='flat', padx=3, pady=2,
+                                            wraplength=width-24, command=lambda event=event: self.select(event))
+                    button.pack(fill='x', pady=(0, 5))
+                    self.card_widgets.append(button)
+            y += height
+        self.canvas.itemconfigure(self.window, width=total_width, height=y)
+        self.canvas.configure(scrollregion=(0, 0, total_width, y))
+        self.dates.configure(scrollregion=(0, 0, 86, y))
         self.bind_scroll_children(self.grid)
+        self.canvas.xview_moveto(old_x)
+        self.canvas.yview_moveto(old_y)
 
     def bind_scroll_children(self, parent):
         # A local bind tag covers labels and empty day cells without hijacking other tabs.
-        parent.bindtags((self.wheel_tag, *parent.bindtags()))
+        if self.wheel_tag not in parent.bindtags():
+            parent.bindtags((self.wheel_tag, *parent.bindtags()))
         for child in parent.winfo_children():
             self.bind_scroll_children(child)
 

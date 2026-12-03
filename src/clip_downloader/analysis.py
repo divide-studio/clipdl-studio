@@ -53,8 +53,14 @@ class AnalysisRequest:
     hotwords: tuple[str, ...] = ()
     corrections: dict = field(default_factory=lambda: dict(DEFAULT_CORRECTIONS))
     source: dict = field(default_factory=dict)
+    mode: str = "precise"
+    prepare_playback: bool = False
 
     def validate(self):
+        if self.mode not in ("precise", "index"):
+            raise ValueError("解析モードが不正です。")
+        if self.mode == "index" and (self.model != "base" or self.start is not None or self.end is not None):
+            raise ValueError("索引用はbaseモデル・全編で実行してください。")
         path = Path(self.url)
         if not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".mp4":
             raise ValueError("解析するMP4を選択してください。")
@@ -161,9 +167,9 @@ def run_analysis(request, emit):
     emit({"type": "folder", "path": str(folder)})
     audio = folder / "audio.part.wav"
     try:
-        playback_source = prepare_analysis_media(source, emit)
+        playback_source = prepare_analysis_media(source, emit) if request.prepare_playback else source
         playback_stat = playback_source.stat()
-        emit({"type": "analysis_progress", "text": "AAC動画から指定範囲の音声を抽出中…"})
+        emit({"type": "analysis_progress", "text": "指定範囲の音声を抽出中（動画のコピーは不要）…"})
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-hide_banner", "-v", "error",
                    "-ss", str(start), "-i", str(playback_source), "-t", str(end - start), "-vn",
@@ -182,8 +188,8 @@ def run_analysis(request, emit):
         # Preserve the original audio clock. VAD concatenation can shift word
         # alignment around music, laughter and overlapping speech. Do not
         # remove samples from the timeline before recognition.
-        segments, info = model.transcribe(read_audio(audio), language="ja", beam_size=5,
-                                          word_timestamps=True, vad_filter=False,
+        segments, info = model.transcribe(read_audio(audio), language="ja", beam_size=1 if request.mode == "index" else 5,
+                                          word_timestamps=request.mode != "index", vad_filter=False,
                                           condition_on_previous_text=False,
                                           hotwords=", ".join(request.hotwords) or None)
         rows = []
@@ -211,7 +217,8 @@ def run_analysis(request, emit):
                 "source_mtime_ns": playback_stat.st_mtime_ns,
                 "original_source_file": str(source), "original_source_size": stat.st_size,
                 "original_source_mtime_ns": stat.st_mtime_ns,
-                "playback_audio_policy": "aac_shared_source_v1", "source_metadata": request.source,
+                "playback_audio_policy": "aac_shared_source_v1" if request.prepare_playback else "original_source_v1",
+                "analysis_mode": request.mode, "source_metadata": request.source,
                 "time_basis": "source_file_seconds", "analyzed_range": [start, end],
                 "source_duration": duration, "language": info.language,
                 "model": request.model, "device": device, "compute_type": compute_type,

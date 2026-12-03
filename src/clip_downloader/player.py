@@ -398,6 +398,52 @@ class EmbeddedPlayer:
             self.process.close()
 
 
+def youtube_mini_worker(url, title, events, closing):
+    try:
+        import webview
+        window = webview.create_window('YouTube — ' + title, url, width=860, height=640,
+                                       min_size=(480, 320))
+        window.events.closed += closing.set
+        def bind_close_shortcut():
+            try:
+                from System import Action
+                from System.Windows.Forms import Keys
+                def on_key(_sender, event):
+                    if event.Control and event.KeyCode == Keys.W:
+                        event.Handled = True
+                        event.SuppressKeyPress = True
+                        closing.set()
+                def attach():
+                    window.native.KeyPreview = True
+                    window.native.KeyDown += on_key
+                    window.native.webview.KeyDown += on_key
+                window.native.Invoke(Action(attach))
+            except Exception as error:  # noqa: BLE001 - report native binding errors
+                events.put(("error", f"Ctrl+Wの設定に失敗しました: {error}"))
+        window.events.shown += bind_close_shortcut
+        def monitor():
+            closing.wait()
+            window.destroy()
+        webview.start(monitor, gui="edgechromium", private_mode=True)
+    except Exception as error:  # noqa: BLE001 - report native runtime failures to Tk
+        events.put(("error", f"YouTubeミニウィンドウを開けません: {error}"))
+
+
+class YouTubeMiniPlayer(EmbeddedPlayer):
+    def __init__(self, video_id, title):
+        import re
+        if not re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id):
+            raise ValueError('YouTubeの動画IDが不正です。')
+        context = mp.get_context("spawn")
+        self.events = context.Queue()
+        self.closing = context.Event()
+        url = 'https://www.youtube.com/watch?v=' + video_id + '&autoplay=1'
+        self.process = context.Process(target=youtube_mini_worker,
+                                       args=(url, title, self.events, self.closing))
+        self.process.start()
+        self.dead_polls = 0
+
+
 def smoke_player(path):
     return all(_smoke_player(path, studio) for studio in (False, True))
 

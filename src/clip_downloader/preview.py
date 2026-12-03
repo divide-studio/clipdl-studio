@@ -24,7 +24,7 @@ from clip_downloader.thumbnail_references import capture_reference, reference_fo
 
 PAGE = r'''<!doctype html><html lang="ja"><meta charset="utf-8"><title>__SCREEN__</title>
 <style>
-body{background:#141923;color:#eef;font:16px sans-serif;max-width:1540px;margin:24px auto;padding:0 20px}
+body{background:#f7f7f8;color:#252525;font:16px sans-serif;max-width:1540px;margin:24px auto;padding:0 20px}
 video{display:block;width:100%;max-height:65vh;background:black}
 button,input{font:inherit;border-radius:6px;box-sizing:border-box}
 button{cursor:pointer;padding:8px 10px;white-space:nowrap}
@@ -36,11 +36,11 @@ input{width:110px;padding:8px 6px;font-variant-numeric:tabular-nums}
 #clock{font-variant-numeric:tabular-nums;white-space:nowrap}
 #toggle{min-width:60px}.actions{justify-content:flex-end;margin-top:12px}
 #status{min-height:2em}h1{font-size:20px}
-body{color-scheme:dark;font-family:"Segoe UI","Meiryo",sans-serif}
+body{color-scheme:light;font-family:"Segoe UI","Meiryo",sans-serif}
 header h1{overflow-wrap:anywhere}.views,.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.views{margin:0;flex-wrap:nowrap}.header-tools{flex-shrink:0}.views button[aria-pressed=true]{background:#274768;color:white;border-color:#76b8f1}
+.views{margin:0;flex-wrap:nowrap}.header-tools{flex-shrink:0}.views button[aria-pressed=true]{background:#dcece5;color:#252525;border-color:#abcabd}
 .workspace{display:grid;grid-template-columns:minmax(320px,.85fr) minmax(0,1.25fr);gap:16px;align-items:start}
-.panel{min-width:0;padding:14px;border:1px solid #394353;border-radius:10px;background:#1c2430}
+.panel{min-width:0;padding:14px;border:1px solid #dddddf;border-radius:16px;background:#ffffff}
 .panel h2{font-size:17px;margin:12px 0}.panel fieldset{min-width:0}.toolbar{margin:12px 0}
 #topicName{width:min(100%,18em)}#ranges{padding-left:1.6em}#ranges button{max-width:100%;white-space:normal}
 .actions{flex-wrap:wrap}.transport{margin-left:0}#cueList{display:block;width:100%;padding:4px}
@@ -48,6 +48,11 @@ header h1{overflow-wrap:anywhere}.views,.toolbar{display:flex;align-items:center
 body.preview-mode .editing{display:none}body.preview-mode .workspace{display:block}
 body.preview-mode #video{max-height:76vh}.panel select{max-width:100%}
 @media(max-width:820px){.workspace{grid-template-columns:minmax(0,1fr)}}
+button,input,select,textarea{font-family:inherit;color:#252525;background:#ffffff;border:1px solid #dddddf;border-radius:10px}
+button{transition:background .12s,border-color .12s}button:hover{background:#eeeeef;border-color:#c7c7ca}
+button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #648c79;outline-offset:2px}
+fieldset{border:1px solid #dddddf;border-radius:12px}legend{color:#676767}select{padding:3px 6px}textarea{padding:8px}
+*{scrollbar-color:#b4b4b8 #f7f7f8;scrollbar-width:thin}
 </style>
 <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
 <h1 title="__TITLE__">__SCREEN__ · __TITLE__</h1><div class="header-tools"><label>表示倍率 <select id="zoom" style="font:inherit">

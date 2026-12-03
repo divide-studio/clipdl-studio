@@ -12,6 +12,7 @@ from clip_downloader.stream_calendar import (
     channel_filter,
     event_from_video,
     fetch_events,
+    search_channels,
 )
 
 CID = 'UC' + 'a' * 22
@@ -19,6 +20,69 @@ VID = 'a' * 11
 
 
 class CalendarTests(unittest.TestCase):
+    def test_search_uses_channel_scope_pagination_and_verifies_ownership(self):
+        from unittest.mock import Mock
+        client = Mock()
+        other = 'UC' + 'b'*22
+        channels = [{'id': CID, 'profile': 'A'}, {'id': other, 'profile': 'B'}]
+        client.get.side_effect = [
+            {'items': [{'id': {'videoId': VID}}, {'id': {'videoId': VID}}], 'nextPageToken': 'next'},
+            {'items': []},
+            {'items': [
+                {'id': VID, 'snippet': {'channelId': CID, 'title': 'Old GTA', 'publishedAt': '2020-01-01T00:00:00Z'}},
+                {'id': 'b'*11, 'snippet': {'channelId': 'unregistered', 'publishedAt': '2020-01-01T00:00:00Z'}}]},
+        ]
+        rows, tokens, warnings = search_channels(client, channels, 'GTA')
+        self.assertEqual([row['id'] for row in rows], [VID])
+        self.assertEqual(tokens, {CID: 'next'})
+        self.assertEqual(warnings, [])
+        self.assertEqual(client.get.call_args_list[0].kwargs['channelId'], CID)
+        self.assertNotIn('publishedAfter', client.get.call_args_list[0].kwargs)
+        self.assertEqual(client.get.call_args_list[2].kwargs['id'], VID)
+        client.reset_mock()
+        client.get.side_effect = [{'items': []}]
+        self.assertEqual(search_channels(client, channels, 'GTA', tokens), ([], {}, []))
+        self.assertEqual(client.get.call_count, 1)
+        self.assertEqual(client.get.call_args.kwargs['pageToken'], 'next')
+        client.get.side_effect = OSError('offline')
+        with self.assertRaises(ValueError):
+            search_channels(client, channels, 'GTA')
+
+    def test_search_view_keeps_calendar_cache_and_failed_query(self):
+        import tkinter as tk
+        from tkinter import ttk
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            with tempfile.TemporaryDirectory() as directory, patch('clip_downloader.characters.profiles', return_value={}):
+                tab = CalendarTab(ttk.Notebook(root), Path(directory)/'state.json', lambda: '', lambda _: None, lambda _: None)
+                tab.state['channels'] = [{'id': CID, 'profile': 'A'}]
+                tab.state['hidden'] = [CID]
+                tab.search_query.set('GTA')
+                with patch.object(tab, 'work') as work:
+                    tab.search_registered()
+                    self.assertEqual(work.call_args.args[0], 'search')
+                row = {'id': VID, 'channel': CID, 'title': 'Old GTA', 'time': '2020-01-01T00:00:00+00:00', 'status': '動画'}
+                tab.results.put(('search', ([row], {CID: 'next'}, []), None))
+                root.after_cancel(tab.poll_id)
+                tab.poll()
+                self.assertEqual(tab.search_table.get_children(), (VID,))
+                self.assertEqual(tab.state['events'], [])
+                self.assertEqual(tab.active_query, 'GTA')
+                tab.search_query.set('failure')
+                with patch.object(tab, 'work'):
+                    tab.search_registered()
+                tab.results.put(('search', None, 'offline'))
+                root.after_cancel(tab.poll_id)
+                tab.poll()
+                self.assertEqual(tab.active_query, 'GTA')
+                self.assertEqual(tab.search_tokens, {CID: 'next'})
+                self.assertEqual(tab.search_table.get_children(), (VID,))
+                tab.back_to_calendar()
+                self.assertFalse(tab.search_panel.winfo_manager())
+        finally:
+            root.destroy()
+
     def test_date_bounds_across_timezones_and_year(self):
         now = datetime(2026, 12, 31, 16, tzinfo=UTC)
         first, last = bounds(7, ZONES['日本時間'], now)
@@ -81,6 +145,7 @@ class CalendarTests(unittest.TestCase):
                 root.update()
                 self.assertEqual(len(tab.display_channels), 8)
                 self.assertEqual(len(tab.row_dates), 8)
+                self.assertEqual(tab.row_dates, sorted(tab.row_dates, reverse=True))
                 cells = tab.grid.winfo_children()
                 self.assertEqual(len(cells), 64)
                 self.assertEqual(cells[0].place_info()['y'], cells[7].place_info()['y'])
@@ -134,6 +199,39 @@ class CalendarTests(unittest.TestCase):
             finally:
                 root.destroy()
 
+    def test_visibility_is_saved_in_settings_without_network(self):
+        import tkinter as tk
+        from tkinter import ttk
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                path = Path(directory)/'calendar.json'
+                with patch('clip_downloader.characters.profiles', return_value={}):
+                    tab = CalendarTab(ttk.Notebook(root), path, lambda: '', lambda _: None, lambda _: None)
+                    tab.state['channels'] = [{'id': 'channel1', 'profile': 'Custom', 'input': '@custom'}]
+                    tab.build_filters()
+                    tab.configure()
+                self.assertEqual(tab.config_button.cget('text'), 'チャンネル設定')
+                self.assertTrue(tab.config_visible[0].get())
+                tab.config_visible[0].set(False)
+                with patch.object(tab, 'work') as work:
+                    tab.config_save.invoke()
+                    work.assert_not_called()
+                self.assertEqual(tab.state['hidden'], ['channel1'])
+                self.assertEqual(tab.display_channels, [])
+                tab.days.set('14')
+                tab.options_changed()
+                self.assertEqual(tab.state['hidden'], ['channel1'])
+                with patch('clip_downloader.characters.profiles', return_value={}):
+                    tab.configure()
+                self.assertFalse(tab.config_visible[0].get())
+                tab.config_visible[0].set(True)
+                tab.config_save.invoke()
+                self.assertEqual(len(tab.display_channels), 1)
+            finally:
+                root.destroy()
+
     def test_wheel_handles_trackpad_deltas_and_labels(self):
         import tkinter as tk
         from tkinter import ttk
@@ -157,6 +255,43 @@ class CalendarTests(unittest.TestCase):
             finally:
                 root.destroy()
 
+    def test_card_context_menu_targets_clicked_video(self):
+        import tkinter as tk
+        from tkinter import ttk
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                added, queued = [], []
+                with patch('clip_downloader.characters.profiles', return_value={}):
+                    tab = CalendarTab(ttk.Notebook(root), Path(directory)/'calendar.json',
+                                      lambda: '', added.append, queued.append)
+                row = {'id': VID, 'title': 'Clicked video', 'status': '動画'}
+                with patch.object(tab, 'work'), patch.object(tab.context_menu, 'tk_popup') as popup:
+                    tab.popup_video(SimpleNamespace(x_root=10, y_root=20), row)
+                    popup.assert_called_once_with(10, 20)
+                    self.assertEqual(tab.selected, row)
+                    tab.context_menu.invoke(0)
+                    self.assertEqual(queued, [['https://www.youtube.com/watch?v=' + VID]])
+                    self.assertEqual(added, [])
+                    self.assertEqual(tab.context_menu.index('end'), 1)
+                    with patch('clip_downloader.stream_calendar.webbrowser.open') as opened:
+                        tab.context_menu.invoke(1)
+                        opened.assert_called_once_with(queued[0][0])
+                    with patch('clip_downloader.player.YouTubeMiniPlayer') as factory:
+                        tab.play_mini(row)
+                        factory.assert_called_once_with(VID, 'Clicked video')
+                        tab.play_mini(row)
+                        factory.return_value.closing.set.assert_called_once()
+                    tab.mini_players.clear()
+                    for status in ('配信予定', '配信中'):
+                        tab.popup_video(SimpleNamespace(x_root=10, y_root=20), dict(row, status=status))
+                        self.assertEqual(tab.context_menu.entrycget(0, 'state'), 'disabled')
+                        tab.context_menu.invoke(0)
+                    self.assertEqual(len(queued), 1)
+            finally:
+                root.destroy()
+
     def test_calendar_state_and_callbacks_survive_reopen(self):
         import tkinter as tk
         from tkinter import ttk
@@ -176,9 +311,8 @@ class CalendarTests(unittest.TestCase):
                     tab.zone.set('タイ時間')
                     tab.options_changed()
                     tab.selected = {'id': VID, 'status': '配信予定'}
-                    tab.candidate.set(True)
-                    tab.note.insert('1.0', '03:20 面白い場面')
-                    tab.save_note()
+                    tab.state['notes'][VID] = {'candidate': True, 'text': '03:20 面白い場面'}
+                    tab.save()
                     tab.queue_video()
                     self.assertEqual(calls, [])
                     tab.add_video()

@@ -148,6 +148,43 @@ def fetch_events(client, channels, schedule_fetch, now=None):
     return sorted(events, key=lambda x: x['time']), warnings
 
 
+def search_channels(client, channels, query, tokens=None):
+    """Search registered channels across all dates, then verify video ownership."""
+    query = query.strip()
+    if not query or len(query) > 200:
+        raise ValueError('検索キーワードを1〜200文字で入力してください。')
+    ids, next_tokens, warnings = [], {}, []
+    successes = 0
+    for channel in channels:
+        cid = channel['id']
+        if tokens is not None and cid not in tokens:
+            continue
+        params = {'part': 'snippet', 'channelId': cid, 'q': query, 'type': 'video',
+                  'order': 'relevance', 'maxResults': 20}
+        if tokens is not None:
+            params['pageToken'] = tokens[cid]
+        try:
+            response = client.get('search', **params)
+            successes += 1
+            ids.extend(item.get('id', {}).get('videoId', '') for item in response.get('items', []))
+            if response.get('nextPageToken'):
+                next_tokens[cid] = response['nextPageToken']
+        except (OSError, ValueError, RuntimeError) as error:
+            warnings.append(f"{channel['profile']}: {error}")
+    if warnings and not successes:
+        raise ValueError('検索できませんでした。' + ' / '.join(warnings))
+    ids = list(dict.fromkeys(value for value in ids if VIDEO.fullmatch(value)))
+    allowed = {c['id'] for c in channels}
+    rows = []
+    for start in range(0, len(ids), 50):
+        response = client.get('videos', part='snippet,liveStreamingDetails', id=','.join(ids[start:start+50]))
+        for item in response.get('items', []):
+            event = event_from_video(item, allowed)
+            if event:
+                rows.append(event)
+    return rows, next_tokens, warnings
+
+
 def make_client(path):
     from clip_downloader.youtube_account import YouTubeAccount, read_client
     if not path:
@@ -200,13 +237,40 @@ class CalendarTab:
         picker.bind('<<ComboboxSelected>>', self.options_changed)
         self.refresh_button = ttk.Button(toolbar, text='配信情報を更新', command=self.refresh)
         self.refresh_button.pack(side='right')
-        self.config_button = ttk.Button(toolbar, text='推しを設定（最大8人）', command=self.configure)
+        self.config_button = ttk.Button(toolbar, text='チャンネル設定', command=self.configure)
         self.config_button.pack(side='right', padx=6)
-        self.filters = ttk.Frame(self.frame)
-        self.filters.pack(fill='x', pady=8)
-        self.status = tk.StringVar(value='推しを設定して「配信情報を更新」を押してください。')
+        self.status = tk.StringVar(value='「チャンネル設定」で登録し、「配信情報を更新」を押してください。')
         ttk.Label(self.frame, textvariable=self.status, wraplength=850).pack(fill='x')
+        self.search_query = tk.StringVar()
+        self.search_rows, self.search_tokens = {}, {}
+        self.active_query = ''
+        self.search_channels_snapshot = []
+        searchbar = ttk.Frame(self.frame)
+        searchbar.pack(fill='x', pady=(8, 4))
+        ttk.Label(searchbar, text='登録チャンネルの動画検索').pack(side='left')
+        self.search_entry = ttk.Entry(searchbar, textvariable=self.search_query)
+        self.search_entry.pack(side='left', fill='x', expand=True, padx=8)
+        self.search_entry.bind('<Return>', lambda _: self.search_registered())
+        self.search_button = ttk.Button(searchbar, text='検索', command=self.search_registered)
+        self.search_button.pack(side='left')
+        self.more_button = ttk.Button(searchbar, text='さらに表示', command=lambda: self.search_registered(more=True), state='disabled')
+        self.more_button.pack(side='left', padx=6)
+        self.back_button = ttk.Button(searchbar, text='カレンダーに戻る', command=self.back_to_calendar)
+        self.back_button.pack(side='left')
+        self.search_panel = ttk.Frame(self.frame)
+        self.search_table = ttk.Treeview(self.search_panel, columns=('time', 'channel', 'title', 'status'), show='headings', selectmode='browse')
+        for key, title, width in (('time', '配信・公開日時', 210), ('channel', 'チャンネル', 150),
+                                  ('title', '動画タイトル', 650), ('status', '状態', 85)):
+            self.search_table.heading(key, text=title)
+            self.search_table.column(key, width=width, minwidth=70, stretch=key == 'title')
+        scroll = ttk.Scrollbar(self.search_panel, orient='vertical', command=self.search_table.yview)
+        scroll.pack(side='right', fill='y')
+        self.search_table.configure(yscrollcommand=scroll.set)
+        self.search_table.pack(fill='both', expand=True)
+        self.search_table.bind('<Button-3>', self.popup_search)
+        self.search_table.bind('<Double-Button-1>', self.play_search)
         body = ttk.Frame(self.frame)
+        self.calendar_body = body
         body.pack(fill='both', expand=True, pady=6)
         self.canvas = tk.Canvas(body, highlightthickness=0, yscrollincrement=24)
         self.wheel_tag = 'CalendarWheel' + str(id(self))
@@ -230,25 +294,11 @@ class CalendarTab:
         self.canvas.bind('<Configure>', self.resize)
         for surface in (self.canvas, self.dates, self.header):
             surface.bindtags((self.wheel_tag, *surface.bindtags()))
-        details = ttk.LabelFrame(self.frame, text='選択した配信・切り抜き候補', padding=8)
-        details.pack(fill='x')
-        self.thumbnail = ttk.Label(details)
-        self.thumbnail.pack(side='left', padx=(0, 8))
-        info = ttk.Frame(details)
-        info.pack(fill='both', expand=True)
-        self.title = tk.StringVar(value='日付内の配信をクリックしてください。')
-        ttk.Label(info, textvariable=self.title, wraplength=650).pack(anchor='w')
-        buttons = ttk.Frame(info)
-        buttons.pack(fill='x', pady=4)
-        ttk.Button(buttons, text='YouTubeで開く', command=self.open_video).pack(side='left')
-        ttk.Button(buttons, text='DL欄へ追加', command=self.add_video).pack(side='left', padx=4)
-        self.queue_button = ttk.Button(buttons, text='DLキューに追加', command=self.queue_video)
-        self.queue_button.pack(side='left')
-        self.candidate = tk.BooleanVar()
-        ttk.Checkbutton(buttons, text='候補', variable=self.candidate).pack(side='left', padx=8)
-        ttk.Button(buttons, text='メモを保存', command=self.save_note).pack(side='right')
-        self.note = tk.Text(info, height=2, wrap='word')
-        self.note.pack(fill='x')
+        self.mini_players = []
+        self.context_menu = tk.Menu(self.frame, tearoff=False)
+        for label, command in (('DLキューに追加', self.queue_video),
+                               ('YouTubeで開く', self.open_video)):
+            self.context_menu.add_command(label=label, command=command)
         self.build_filters()
         self.render()
         self.poll_id = self.timer.after(150, self.poll)
@@ -260,6 +310,9 @@ class CalendarTab:
     def destroy(self, event):
         if event.widget == self.frame:
             self.closed = True
+            for player in self.mini_players:
+                player.close()
+            self.mini_players.clear()
             self.frame.unbind_class(self.wheel_tag, '<MouseWheel>')
             for key in ('poll_id', 'day_id'):
                 if hasattr(self, key):
@@ -282,8 +335,7 @@ class CalendarTab:
             return False
 
     def options_changed(self, _event=None):
-        self.state.update(days=int(self.days.get()), zone=self.zone.get(),
-                          hidden=[key for key, var in self.switches.items() if not var.get()])
+        self.state.update(days=int(self.days.get()), zone=self.zone.get())
         self.save()
         self.render()
 
@@ -293,29 +345,19 @@ class CalendarTab:
         from clip_downloader.captions import icon_bytes
         from clip_downloader.characters import profiles
         self.people = profiles()
-        for widget in self.filters.winfo_children():
-            widget.destroy()
         self.images.clear()
         self.member_icons = {}
         self.switches = {}
-        for index, channel in enumerate(self.state['channels']):
+        for channel in self.state['channels']:
             profile = self.people.get(channel['profile'], {})
-            variable = self.tk.BooleanVar(value=channel['id'] not in self.state.get('hidden', []))
-            self.switches[channel['id']] = variable
-            options = {}
             try:
                 image = Image.open(io.BytesIO(icon_bytes(profile.get('icon', '')))).convert('RGBA')
                 image.thumbnail((24, 24))
                 photo = ImageTk.PhotoImage(image)
                 self.images.append(photo)
                 self.member_icons[channel['id']] = photo
-                options.update(image=photo, compound='left')
             except (OSError, ValueError):
                 pass
-            self.ttk.Checkbutton(self.filters, text=channel['profile'], variable=variable,
-                                 command=self.options_changed, **options).grid(row=index // 4, column=index % 4, sticky='w', padx=4, pady=2)
-        if not self.switches:
-            self.ttk.Label(self.filters, text='未登録：右上の「推しを設定」から登録できます。').pack(anchor='w')
 
     def sync_y(self, first, last):
         self.vscroll.set(first, last)
@@ -371,25 +413,25 @@ class CalendarTab:
         self.header.configure(height=header_height, scrollregion=(0, 0, total_width, header_height))
         for column, channel in enumerate(channels):
             x = column * width
-            self.header.create_rectangle(x, 0, x+width, header_height, fill='#e5edf5', outline='#c4cdd6')
+            self.header.create_rectangle(x, 0, x+width, header_height, fill='#eeeeef', outline='#dddddf')
             icon = self.member_icons.get(channel['id'])
             if icon:
                 self.header.create_image(x+20, header_height/2, image=icon)
             self.header.create_text(x+(40 if icon else 10), header_height/2,
-                                    text=channel['profile'], anchor='w', width=width-48, font='TkDefaultFont')
+                                    text=channel['profile'], anchor='w', width=width-48, font='TkDefaultFont', fill='#252525')
         y = 0
         self.row_dates = []
         for row in range((last-first).days+1):
-            date = first + timedelta(days=row)
+            date = last - timedelta(days=row)
             self.row_dates.append(date)
             max_cards = max((len(by_cell.get((date, c['id']), [])) for c in channels), default=0)
             height = max(line*3+16, max_cards * card_height + 12)
-            background = '#eaf5ff' if date == today else '#f1f3f5'
-            self.dates.create_rectangle(0, y, 86, y+height, fill=background, outline='#c4cdd6')
+            background = '#e3f0e9' if date == today else '#ffffff'
+            self.dates.create_rectangle(0, y, 86, y+height, fill=background, outline='#dddddf')
             suffix = '今日' if date == today else '明日' if date == last else ''
             label = f'{date.month}/{date.day} ({"月火水木金土日"[date.weekday()]})' + ('\n'+suffix if suffix else '')
             self.dates.create_text(43, y+12, text=label, anchor='n', font='TkDefaultFont',
-                                   fill='#0867ad' if date == today else '#444444')
+                                   fill='#28583f' if date == today else '#555555')
             for column in range(count):
                 cell = self.ttk.Frame(self.grid, relief='solid', borderwidth=1, padding=5)
                 cell.place(x=column*width, y=y, width=width, height=height)
@@ -406,10 +448,14 @@ class CalendarTab:
                 for stamp, event in rows:
                     marker = '★ ' if self.state['notes'].get(event['id'], {}).get('candidate') else ''
                     title = event['title'][:38] + ('…' if len(event['title']) > 38 else '')
-                    self.tk.Frame(cell, background=color, height=3).pack(fill='x')
+                    stripe = self.tk.Frame(cell, background=color, height=3)
+                    stripe.pack(fill='x')
+                    stripe.bind('<Button-3>', lambda click, event=event: self.popup_video(click, event))
                     button = self.tk.Button(cell, text=f"{marker}{stamp:%H:%M}  {event['status']}\n{title}",
                                             height=5, anchor='nw', justify='left', relief='flat', padx=3, pady=2,
                                             wraplength=width-24, command=lambda event=event: self.select(event))
+                    button.bind('<Button-3>', lambda click, event=event: self.popup_video(click, event))
+                    button.bind('<Double-Button-1>', lambda click, event=event: self.play_mini(event))
                     button.pack(fill='x', pady=(0, 5))
                     self.card_widgets.append(button)
             y += height
@@ -435,10 +481,61 @@ class CalendarTab:
                 self.results.put((action, None, str(error)))
         threading.Thread(target=worker, daemon=True).start()
 
+    def back_to_calendar(self):
+        if self.busy:
+            return
+        self.search_panel.pack_forget()
+        self.calendar_body.pack(fill='both', expand=True, pady=6)
+        self.status.set('カレンダーを表示しています。検索対象は登録チャンネル全員・期間指定なしです。')
+
+    def search_registered(self, more=False):
+        if self.busy:
+            return
+        query = self.active_query if more else self.search_query.get().strip()
+        if not query or len(query) > 200:
+            self.status.set('検索キーワードを1〜200文字で入力してください。')
+            return
+        channels = self.search_channels_snapshot if more else list(self.state['channels'])
+        if not channels:
+            self.status.set('先に「チャンネル設定」で登録してください。')
+            return
+        if more and not self.search_tokens:
+            return
+        self.pending_search = (query, channels)
+        path = self.oauth_path()
+        tokens = dict(self.search_tokens) if more else None
+        self.set_busy(True)
+        self.status.set(f'「{query}」を登録{len(channels)}チャンネルから検索中…（過去動画を含む・期間指定なし）')
+        self.work('search_more' if more else 'search', lambda: search_channels(make_client(path), channels, query, tokens))
+
+    def show_search_results(self):
+        self.search_table.delete(*self.search_table.get_children())
+        names = {c['id']: c['profile'] for c in self.search_channels_snapshot}
+        for row in sorted(self.search_rows.values(), key=lambda row: row['time'], reverse=True):
+            stamp = datetime.fromisoformat(row['time']).astimezone(ZONES[self.zone.get()])
+            self.search_table.insert('', 'end', iid=row['id'], values=(stamp.strftime('%Y/%m/%d %H:%M'),
+                                     names.get(row['channel'], ''), row['title'], row['status']))
+        self.calendar_body.pack_forget()
+        self.search_panel.pack(fill='both', expand=True, pady=6)
+        self.more_button.configure(state='normal' if self.search_tokens else 'disabled')
+
+    def popup_search(self, click):
+        row = self.search_table.identify_row(click.y)
+        if self.search_table.identify_region(click.x, click.y) != 'cell' or row not in self.search_rows:
+            return
+        self.search_table.selection_set(row)
+        return self.popup_video(click, self.search_rows[row])
+
+    def play_search(self, click):
+        row = self.search_table.identify_row(click.y)
+        if self.search_table.identify_region(click.x, click.y) == 'cell' and row in self.search_rows:
+            return self.play_mini(self.search_rows[row])
+
     def set_busy(self, busy):
         self.busy = busy
-        for button in (self.refresh_button, self.config_button):
+        for button in (self.refresh_button, self.config_button, self.search_button, self.back_button):
             button.configure(state='disabled' if busy else 'normal')
+        self.more_button.configure(state='normal' if not busy and self.search_tokens else 'disabled')
 
     def refresh(self):
         if self.busy:
@@ -457,14 +554,16 @@ class CalendarTab:
         if self.busy:
             return
         dialog = self.tk.Toplevel(self.frame)
-        dialog.title('推しの設定（最大8人）')
+        dialog.title('チャンネル設定（最大8人）')
         dialog.transient(self.frame.winfo_toplevel())
         dialog.grab_set()
         self.dialog = dialog
         self.ttk.Label(dialog, text='ホロライブのタレントは選ぶだけで公式チャンネルを自動入力します。空欄は未登録です。').grid(
-            row=0, column=0, columnspan=2, padx=12, pady=8)
+            row=0, column=0, columnspan=3, padx=12, pady=8)
         self.ttk.Label(dialog, text='キャラクター').grid(row=1, column=0)
         self.ttk.Label(dialog, text='公式チャンネル（自動入力）／その他は手入力').grid(row=1, column=1)
+        self.ttk.Label(dialog, text='表示').grid(row=1, column=2)
+        self.config_visible = []
         fields = []
         people = profiles()
         official = official_channels(people)
@@ -486,7 +585,11 @@ class CalendarTab:
             picker.bind('<<ComboboxSelected>>', fill)
             if who.get() in official:
                 fill()
+            visible = self.tk.BooleanVar(value=saved.get('id') not in self.state.get('hidden', []))
+            self.config_visible.append(visible)
+            self.ttk.Checkbutton(dialog, variable=visible).grid(row=i+2, column=2, padx=12)
             fields.append((who, url))
+        original = [(who.get(), url.get().strip()) for who, url in fields if who.get() or url.get().strip()]
         self.config_status = self.tk.StringVar()
         self.ttk.Label(dialog, textvariable=self.config_status, wraplength=650).grid(row=MAX_FAVORITES+2, column=0, columnspan=2, pady=8)
         def submit():
@@ -496,6 +599,14 @@ class CalendarTab:
                 return
             if len({who for who, _ in chosen}) != len(chosen):
                 self.config_status.set('同じキャラクターは1回だけ登録してください。')
+                return
+            self.config_hidden_profiles = {who.get() for (who, _), visible in zip(fields, self.config_visible) if not visible.get()}
+            if chosen == original:
+                self.state['hidden'] = [c['id'] for c in self.state['channels'] if c['profile'] in self.config_hidden_profiles]
+                if self.save():
+                    dialog.destroy()
+                    self.render()
+                    self.status.set('チャンネルの表示設定を保存しました。')
                 return
             path = self.oauth_path()
             def resolve():
@@ -515,35 +626,28 @@ class CalendarTab:
         save_button.grid(row=MAX_FAVORITES+3, column=1, sticky='e', padx=10, pady=10)
 
     def select(self, event):
-        if self.selected:
-            self.save_note(redraw=False)
         self.selected = event
-        self.title.set(event['title'])
-        self.thumbnail.configure(image='')
-        self.photo = None
-        memo = self.state['notes'].get(event['id'], {})
-        self.candidate.set(bool(memo.get('candidate')))
-        self.note.delete('1.0', 'end')
-        self.note.insert('1.0', memo.get('text', ''))
-        self.queue_button.configure(state='disabled' if event['status'] in ('配信予定', '配信中') else 'normal')
-        def thumbnail():
-            url = event.get('thumbnail', '')
-            parsed = urlparse(url)
-            if parsed.scheme != 'https' or parsed.hostname not in ('i.ytimg.com', 'img.youtube.com'):
-                return event['id'], None
-            with urllib.request.urlopen(url, timeout=10) as response:
-                data = response.read(1_000_001)
-            return event['id'], data if len(data) <= 1_000_000 else None
-        self.work('thumbnail', thumbnail)
 
-    def save_note(self, redraw=True):
-        if not self.selected:
-            return
-        self.state['notes'][self.selected['id']] = {'candidate': self.candidate.get(),
-                                                   'text': self.note.get('1.0', 'end-1c')}
-        if self.save() and redraw:
-            self.render()
-            self.status.set('候補メモを保存しました。')
+    def popup_video(self, click, event):
+        self.select(event)
+        self.context_menu.entryconfigure(0, state='disabled' if event['status'] in ('配信予定', '配信中') else 'normal')
+        try:
+            self.context_menu.tk_popup(click.x_root, click.y_root)
+        finally:
+            self.context_menu.grab_release()
+        return 'break'
+
+    def play_mini(self, event):
+        from clip_downloader.player import YouTubeMiniPlayer
+        self.select(event)
+        try:
+            for player in self.mini_players:
+                player.closing.set()
+            self.mini_players.append(YouTubeMiniPlayer(event['id'], event['title']))
+            self.status.set('YouTubeをミニウィンドウで開きました。再生が始まらない場合は再生ボタンを押してください。')
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status.set(str(error))
+        return 'break'
 
     def open_video(self):
         if self.selected:
@@ -558,30 +662,38 @@ class CalendarTab:
             self.queue_urls(['https://www.youtube.com/watch?v=' + self.selected['id']])
 
     def poll(self):
-        from PIL import Image, ImageTk
+        for player in list(self.mini_players):
+            for kind, message in player.poll():
+                if kind == 'error':
+                    self.status.set(message)
+            if player.finished:
+                player.close()
+                self.mini_players.remove(player)
         while not self.results.empty():
             action, result, error = self.results.get()
-            if action == 'thumbnail':
-                if not error and self.selected and result[0] == self.selected['id'] and result[1]:
-                    try:
-                        image = Image.open(io.BytesIO(result[1]))
-                        image.thumbnail((144, 81))
-                        self.photo = ImageTk.PhotoImage(image)
-                        self.thumbnail.configure(image=self.photo)
-                    except (OSError, ValueError):
-                        pass
-                continue
             self.set_busy(False)
             if error:
-                self.status.set('更新できませんでした。保存済み情報を表示しています。 ' + error)
+                self.status.set(('検索に失敗しました。前の表示を維持しています。 ' if action.startswith('search')
+                                 else '更新できませんでした。保存済み情報を表示しています。 ') + error)
                 if action == 'configure' and self.dialog.winfo_exists():
                     self.config_status.set(error)
                     self.config_save.configure(state='normal')
+                continue
+            if action in ('search', 'search_more'):
+                self.active_query, self.search_channels_snapshot = self.pending_search
+                rows, self.search_tokens, warnings = result
+                if action == 'search':
+                    self.search_rows = {}
+                self.search_rows.update({row['id']: row for row in rows})
+                self.show_search_results()
+                self.status.set(f'「{self.active_query}」: {len(self.search_rows)}件（登録チャンネル全員・期間指定なし／配信・公開日時順）'
+                                + (' ／ ' + '・'.join(warnings) if warnings else ''))
                 continue
             if action == 'configure':
                 if not self.dialog.winfo_exists():
                     continue
                 self.state['channels'] = result
+                self.state['hidden'] = [c['id'] for c in result if c['profile'] in self.config_hidden_profiles]
                 if self.save():
                     self.dialog.destroy()
                     self.build_filters()

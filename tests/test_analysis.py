@@ -32,7 +32,7 @@ class AnalysisTests(unittest.TestCase):
             video.touch()
             playback = Path(directory) / 'aac.mp4'
             playback.write_bytes(b'prepared')
-            request = AnalysisRequest(str(video), 60, 70, hotwords=('ミオしゃ',))
+            request = AnalysisRequest(str(video), 60, 70, hotwords=('ミオしゃ',), prepare_playback=True)
             segment = SimpleNamespace(start=1.5, end=3, text='ミオシャ', words=[
                 SimpleNamespace(start=1.5, end=3, word='ミオシャ', probability=.9)])
             events = []
@@ -74,6 +74,63 @@ class AnalysisTests(unittest.TestCase):
                 self.assertEqual(len(list(Path(directory).rglob('analysis.json'))), 2)
                 self.assertEqual(len(list(Path(directory).rglob('error.txt'))), 1)
 
+    def test_real_ffmpeg_direct_audio_range(self):
+        import subprocess
+
+        import imageio_ffmpeg
+        with tempfile.TemporaryDirectory() as directory:
+            video = Path(directory)/'source.mp4'
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error',
+                            '-f', 'lavfi', '-i', 'color=size=160x90:rate=10:duration=2',
+                            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
+                            '-c:v', 'libx264', '-c:a', 'aac', '-shortest', str(video)],
+                           check=True, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            segment = SimpleNamespace(start=.1, end=.7, text='sample', words=None)
+            with patch('clip_downloader.analysis.prepare_analysis_media') as prepare, \
+                 patch('clip_downloader.analysis.select_device', return_value='cpu'), \
+                 patch('faster_whisper.WhisperModel') as model:
+                model.return_value.transcribe.return_value = (iter([segment]), SimpleNamespace(language='ja'))
+                result = run_analysis(AnalysisRequest(str(video), .5, 1.5), lambda _: None)
+                samples = model.return_value.transcribe.call_args.args[0]
+                self.assertAlmostEqual(len(samples)/16000, 1, places=2)
+                prepare.assert_not_called()
+                data = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+                self.assertAlmostEqual(data['segments'][0]['start'], .6)
+                self.assertFalse(list(Path(directory).rglob('audio.part.wav')))
+                self.assertFalse((Path(directory)/'analysis-media').exists())
+
+    def test_index_and_precise_extract_directly_without_video_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            video = Path(directory)/'video.mp4'
+            video.write_bytes(b'original')
+            segment = SimpleNamespace(start=1.5, end=3, text='hello', words=None)
+            with patch('clip_downloader.analysis.duration_of', return_value=120), \
+                 patch('clip_downloader.analysis.prepare_analysis_media') as prepare, \
+                 patch('clip_downloader.analysis.subprocess.run', return_value=SimpleNamespace(returncode=0)) as ffmpeg, \
+                 patch('clip_downloader.analysis.select_device', return_value='cpu'), \
+                 patch('clip_downloader.analysis.read_audio', return_value=None), \
+                 patch('faster_whisper.WhisperModel') as model:
+                model.return_value.transcribe.side_effect = lambda *a, **kw: (iter([segment]), SimpleNamespace(language='ja'))
+                result = run_analysis(AnalysisRequest(str(video), model='base', mode='index'), lambda _: None)
+                prepare.assert_not_called()
+                data = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+                self.assertEqual(data['analysis_mode'], 'index')
+                self.assertEqual(data['source_file'], str(video))
+                self.assertEqual(data['analyzed_range'], [0, 120])
+                self.assertEqual(model.return_value.transcribe.call_args.kwargs['beam_size'], 1)
+                self.assertFalse(model.return_value.transcribe.call_args.kwargs['word_timestamps'])
+                result = run_analysis(AnalysisRequest(str(video), 60, 70), lambda _: None)
+                prepare.assert_not_called()
+                data = json.loads(Path(result['output']).read_text(encoding='utf-8'))
+                self.assertEqual(data['segments'][0]['start'], 61.5)
+                self.assertEqual(data['analysis_mode'], 'precise')
+                self.assertEqual(model.return_value.transcribe.call_args.kwargs['beam_size'], 5)
+                command = ffmpeg.call_args.args[0]
+                self.assertEqual(command[command.index('-i')+1], str(video))
+                self.assertFalse((Path(directory)/'analysis-media').exists())
+                self.assertEqual(video.read_bytes(), b'original')
+                self.assertFalse(list(Path(directory).rglob('audio.part.wav')))
+
     def test_validation_and_gpu_unavailable(self):
         with patch('ctranslate2.get_cuda_device_count', return_value=0):
             events = []
@@ -90,6 +147,48 @@ class AnalysisTests(unittest.TestCase):
 
 
 class AnalysisGuiTests(unittest.TestCase):
+    def test_index_to_candidate_range_to_precise_queue(self):
+        from clip_downloader.analysis_candidates import CandidateDialog, candidate_range, matches
+        self.assertEqual(candidate_range([{'start': 10, 'end': 15}, {'start': 50, 'end': 60}], 30, 70), (0, 70))
+        self.assertTrue(matches('ＧＴＡで遊ぶ', 'gta 遊ぶ'))
+        with tempfile.TemporaryDirectory() as directory, patch('clip_downloader.app.settings_file', return_value=Path(directory)/'settings.json'):
+            video = Path(directory)/'video.mp4'
+            video.write_bytes(b'original')
+            root = tk.Tk()
+            app = Application(root)
+            try:
+                panel = app.analysis
+                panel.open({'output': str(video)})
+                panel.mode.set('index')
+                panel.update_mode()
+                with patch.object(panel.queue, 'launch_pending'):
+                    panel.submit()
+                self.assertEqual(panel.queue.jobs[0].request.model, 'base')
+                self.assertIsNone(panel.queue.jobs[0].request.start)
+                data = {'kind':'whisper_analysis', 'schema_version':1, 'id':'a'*32,
+                        'source_file':str(video), 'source_size':video.stat().st_size,
+                        'source_mtime_ns':video.stat().st_mtime_ns, 'source_duration':120,
+                        'analyzed_range':[0,120], 'segments':[{'start':45.,'end':50.,'text':'GTA 面白い'}]}
+                path = Path(directory)/'analysis.json'
+                path.write_text(json.dumps(data), encoding='utf-8')
+                dialog = CandidateDialog(panel.frame, path, panel.refine_range)
+                dialog.query.set('GTA')
+                dialog.search()
+                dialog.table.selection_set('0')
+                dialog.select()
+                self.assertEqual((dialog.start.get(),dialog.end.get()), ('15.0','80.0'))
+                with patch.object(panel.queue, 'launch_pending'):
+                    dialog.submit()
+                request = panel.queue.jobs[-1].request
+                self.assertEqual((request.start,request.end,request.model,request.mode),(15.,80.,'large-v3','precise'))
+                self.assertFalse(request.prepare_playback)
+                self.assertEqual(len(panel.queue.jobs),2)
+                self.assertTrue(path.is_file())
+            finally:
+                for task in root.tk.call('after','info'):
+                    root.after_cancel(task)
+                root.destroy()
+
     def test_library_selection_range_settings_duplicate_pending_and_close(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / 'settings.json'

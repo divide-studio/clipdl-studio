@@ -70,6 +70,66 @@ class SearchGuiTests(unittest.TestCase):
             time.sleep(.01)
         self.fail('Search UI timed out')
 
+    def test_queue_context_menu_preserves_multi_selection_and_waits_for_stop(self):
+        from types import SimpleNamespace
+
+        from clip_downloader.jobs import Job
+        jobs = [Job(SimpleNamespace(), str(i), state=state)
+                for i, state in enumerate(('done', 'pending', 'running', 'error'))]
+        jobs[2].process = object()
+        self.app.downloads.jobs = jobs.copy()
+        for job in jobs:
+            self.app.table.insert('', 'end', iid=job.id)
+        self.app.table.selection_set(('0', '1', '2'))
+        with patch.object(self.app.table, 'identify_region', return_value='cell'), \
+             patch.object(self.app.table, 'identify_row', return_value='1'), \
+             patch.object(self.app.queue_menu, 'tk_popup'):
+            self.app.popup_queue_menu(SimpleNamespace(x=1, y=1, x_root=1, y_root=1))
+        self.assertEqual(set(self.app.table.selection()), {'0', '1', '2'})
+        with patch.object(self.app.downloads, 'cancel') as cancel:
+            self.app.queue_menu.invoke(0)
+            self.assertEqual(cancel.call_count, 3)
+        self.assertEqual(self.app.downloads.jobs, jobs[2:])
+        self.assertTrue(self.app.table.exists('2'))
+        jobs[2].process = None
+        jobs[2].state = 'cancelled'
+        self.app.finish_queue_removals()
+        self.assertEqual(self.app.downloads.jobs, [jobs[3]])
+        self.assertEqual(self.app.table.get_children(), ('3',))
+        self.assertFalse(self.app.removing_jobs)
+
+    def test_remove_completed_keeps_unfinished_jobs_and_files(self):
+        from types import SimpleNamespace
+
+        from clip_downloader.jobs import Job
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'video.mp4'
+            output.write_bytes(b'video')
+            jobs = [Job(SimpleNamespace(), str(i), state=state, folder=folder)
+                    for i, state in enumerate(('done', 'skipped', 'running', 'pending', 'error', 'cancelled'))]
+            self.app.downloads.jobs = jobs.copy()
+            for job in jobs:
+                self.app.table.insert('', 'end', iid=job.id)
+            self.app.remove_completed()
+            self.assertEqual(self.app.downloads.jobs, jobs[2:])
+            self.assertEqual(self.app.table.get_children(), tuple(j.id for j in jobs[2:]))
+            self.assertEqual(output.read_bytes(), b'video')
+            self.app.remove_completed()
+            self.assertEqual(self.app.downloads.jobs, jobs[2:])
+
+    def test_calendar_queue_keeps_current_tab_and_reports_result(self):
+        self.app.notebook.select(self.app.calendar.frame)
+        self.app.calendar.selected = {'id': 'abcdefghijk', 'status': '動画'}
+        with patch.object(self.app, 'start', return_value=True) as start:
+            self.app.calendar.queue_video()
+            start.assert_called_once_with(['https://www.youtube.com/watch?v=abcdefghijk'])
+        self.assertEqual(self.app.notebook.select(), str(self.app.calendar.frame))
+        self.assertIn('1件をDLキューに追加しました', self.app.calendar.status.get())
+        with patch.object(self.app, 'start', return_value=False):
+            self.app.calendar.queue_video()
+        self.assertEqual(self.app.notebook.select(), str(self.app.calendar.frame))
+        self.assertIn('追加できませんでした', self.app.calendar.status.get())
+
     def test_async_results_thumbnails_transfer_and_retry(self):
         release = threading.Event()
         rows = [SearchResult('abcdefghijk', 'Miko', 'hololive', 180),

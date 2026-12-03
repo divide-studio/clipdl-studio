@@ -24,6 +24,7 @@ from clip_downloader.library import DownloadLibrary
 from clip_downloader.research import ResearchTab
 from clip_downloader.search import VideoSearch
 from clip_downloader.stream_calendar import CalendarTab
+from clip_downloader.theme import apply_theme
 from clip_downloader.youtube_tab import YouTubeTab
 
 DEFAULT_FONT_SIZE = 11
@@ -102,6 +103,7 @@ class Application:
         saved = load_settings()
         font_size = saved.get("font_size")
         self.font_size = font_size if type(font_size) is int and font_size in FONT_SIZES else DEFAULT_FONT_SIZE
+        apply_theme(root)
         configure_ui_fonts(root, self.font_size)
         self.directory = tk.StringVar(value=saved.get("directory", "D:\\Youtube"))
         self.quality = tk.StringVar(value=saved.get("quality", "1080p"))
@@ -111,15 +113,16 @@ class Application:
         if self.parallel.get() not in ("1", "2", "3", "4"):
             self.parallel.set("2")
         self.downloads = DownloadQueue(limit=int(self.parallel.get()))
+        self.removing_jobs = set()
         self.skip_existing = tk.BooleanVar(value=True)
         self.partial = tk.BooleanVar()
         self.start_time = tk.StringVar(value="00:00:00")
         self.end_time = tk.StringVar(value="00:00:30")
         self.status = tk.StringVar(value="URLを1行に1件入力してください。")
         root.title("ClipDL Studio")
-        root.geometry("960x780")
+        root.geometry(f"{min(1440, root.winfo_screenwidth()-80)}x{min(1000, root.winfo_screenheight()-100)}")
         root.minsize(780, 650)
-        ttk.Style(root).configure("Main.TNotebook.Tab", padding=("6p", "2p"))
+        ttk.Style(root).configure("Main.TNotebook.Tab", padding=("7p", "5p"))
         self.notebook = ttk.Notebook(root, style="Main.TNotebook")
         self.notebook.pack(fill="both", expand=True)
         frame = ttk.Frame(self.notebook, padding=18)
@@ -175,12 +178,17 @@ class Application:
         ttk.Button(resume_actions, text="選択したDLを再開", command=self.resume_selected).pack(side="left")
         ttk.Button(resume_actions, text="停止したDLを一覧から削除",
                    command=self.remove_selected).pack(side="left", padx=8)
+        ttk.Button(resume_actions, text="完了したキューを削除",
+                   command=self.remove_completed).pack(side="left")
         self.table = ttk.Treeview(table_frame, columns=("video", "range", "progress"),
                                   show="headings", selectmode="extended", height=8)
         for key, title, width in (("video", "動画", 390), ("range", "区間", 130),
                                   ("progress", "状態・進捗", 300)):
             self.table.heading(key, text=title)
             self.table.column(key, width=width, minwidth=80)
+        self.queue_menu = tk.Menu(self.table, tearoff=False)
+        self.queue_menu.add_command(label="選択したキューを削除", command=self.remove_queue_selection)
+        self.table.bind("<Button-3>", self.popup_queue_menu)
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -196,13 +204,14 @@ class Application:
         self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
                                   self.save_settings, self.add_search_urls, self.queue_search_urls)
         self.calendar = CalendarTab(self.notebook, settings_file().with_name("calendar.json"),
-                                    self.youtube.client_file.get, self.add_search_urls, self.queue_search_urls)
+                                    self.youtube.client_file.get, self.add_search_urls, self.queue_calendar_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
                                        lambda record: self.analysis.open(record), cancel_clip=self.downloads.cancel)
         self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
         self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings,
                                                 open_clip_studio=self.library.open_clip_studio,
                                                 export_clip=self.library.export_analysis)
+        self.analysis_history.find_candidates = self.analysis.open_candidates
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
         appearance = ttk.Frame(self.notebook, padding=18)
         self.notebook.add(appearance, text="設定")
@@ -251,6 +260,8 @@ class Application:
         if self.closing:
             return
         for job in self.selected_interrupted():
+            if job.id in self.removing_jobs:
+                continue
             job.state, job.progress = "pending", "再開待ち"
             job.terminal = None
             job.stopping = False
@@ -273,6 +284,60 @@ class Application:
             if self.forget_download(job):
                 self.table.delete(job.id)
                 self.downloads.jobs.remove(job)
+                self.removing_jobs.discard(job.id)
+
+    def popup_queue_menu(self, event):
+        if self.table.identify_region(event.x, event.y) not in ("tree", "cell"):
+            return
+        row = self.table.identify_row(event.y)
+        if not row:
+            return
+        if row not in self.table.selection():
+            self.table.selection_set(row)
+        self.table.focus(row)
+        self.table.focus_set()
+        try:
+            self.queue_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.queue_menu.grab_release()
+        return "break"
+
+    def remove_queue_selection(self):
+        if self.closing:
+            return
+        selected = set(self.table.selection())
+        for job in self.downloads.jobs:
+            if job.id in selected:
+                self.removing_jobs.add(job.id)
+                self.downloads.cancel(job)
+        self.finish_queue_removals()
+
+    def finish_queue_removals(self):
+        for job in list(self.downloads.jobs):
+            if job.id not in self.removing_jobs or job.process is not None:
+                continue
+            self.removing_jobs.discard(job.id)
+            if (isinstance(job.request, DownloadRequest) and job.request.resume_id
+                    and not self.forget_download(job)):
+                continue
+            self.table.delete(job.id)
+            self.downloads.jobs.remove(job)
+            self.removing_jobs.discard(job.id)
+            self.append_log(f"[{job.id}] キューを一覧から削除しました。動画ファイルは残しています。")
+
+    def remove_completed(self):
+        removed = 0
+        for job in list(self.downloads.jobs):
+            if job.state not in ("done", "skipped") or job.process is not None:
+                continue
+            if (isinstance(job.request, DownloadRequest) and job.request.resume_id
+                    and not self.forget_download(job)):
+                continue
+            self.table.delete(job.id)
+            self.downloads.jobs.remove(job)
+            self.removing_jobs.discard(job.id)
+            removed += 1
+        self.append_log(f"完了したキューを{removed}件、一覧から削除しました。動画ファイルは残しています。")
 
     def add_search_urls(self, urls):
         if self.closing:
@@ -289,6 +354,13 @@ class Application:
         if self.start(urls):
             self.notebook.select(self.download_frame)
             return True
+        return False
+
+    def queue_calendar_urls(self, urls):
+        if self.start(urls):
+            self.calendar.status.set(f'{len(urls)}件をDLキューに追加しました。')
+            return True
+        self.calendar.status.set('DLキューに追加できませんでした。')
         return False
 
     def submit_clip(self, request):
@@ -463,6 +535,7 @@ class Application:
         self.youtube.poll()
         self.library.poll()
         self.downloads.poll(self.handle_event)
+        self.finish_queue_removals()
         for job in self.downloads.jobs:
             self.refresh_row(job)
         counts = {state: sum(j.state == state for j in self.downloads.jobs)

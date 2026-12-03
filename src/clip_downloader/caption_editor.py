@@ -41,7 +41,7 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 #previewSidebar .preview-note{font-size:13px;color:#b9c3d1}
 @media(max-width:800px){body.preview-mode .workspace{grid-template-columns:minmax(0,1fr)}body.preview-mode #previewSidebar{max-height:none}}
 .preview-only{display:none}body.preview-mode .preview-only{display:inline-block}
-#referenceDialog{width:min(850px,85vw);max-height:85vh;overflow:auto;background:#141923;color:#eef;border:1px solid #596477;border-radius:8px}
+#referenceDialog{width:min(850px,85vw);max-height:85vh;overflow:auto;background:#ffffff;color:#252525;border:1px solid #596477;border-radius:8px}
 #referenceList{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
 #referenceList img{display:block;width:100%;max-height:150px;object-fit:contain}#referencePath{overflow-wrap:anywhere}
 #introSettings{min-width:0;margin:8px 0;padding:8px 10px;border:1px solid #596477;border-radius:6px;box-sizing:border-box}
@@ -57,7 +57,7 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 .intro-content>div{position:absolute;left:6.818%;width:86.364%;margin:0;white-space:pre;text-align:center;font-family:Meiryo,sans-serif;font-weight:bold}
 .intro-count{font-size:12px;color:#b9c3d1}.intro-count[data-over=true]{color:#ff8585}
 
-#cueMenu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid #596477;border-radius:6px;background:#1c2430}
+#cueMenu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid #596477;border-radius:6px;background:#ffffff}
 #cueMenu button{display:block;width:100%;text-align:left}
 #cueList:empty::before{content:"右クリックで字幕を追加";display:block;padding:12px;color:#b9c3d1}
 #cueList{max-height:36vh;overflow:auto;box-sizing:border-box}
@@ -69,7 +69,7 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 .cue-insert{display:flex;align-items:center;gap:5px;height:20px;margin-left:22px}
 .cue-insert::before,.cue-insert::after{content:"";height:1px;background:#596477;flex:1}
 #captions .cue-insert button{font-size:11px;line-height:16px;padding:0 6px;min-height:18px;border-radius:9px}
-.cue-row[aria-pressed=true]{background:#274768;color:white}
+.cue-row[aria-pressed=true]{background:#dcece5;color:#252525}
 #monitor video[hidden]{display:none!important}
 #monitor{position:relative;background:black}#monitor:fullscreen{display:grid;align-items:center}
 #monitor:fullscreen video{max-height:100vh;height:100%}.caption-panel{position:absolute;pointer-events:none;background:rgba(6,10,17,.6)}
@@ -78,7 +78,7 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 #captions summary{cursor:pointer}#captions textarea{display:block;width:98%;min-height:3em}
 #video::cue{font: bold var(--cue-size, 22px) Meiryo,sans-serif;color:transparent;background:transparent;
 text-shadow:none}
-#previewDialog{width:min(90vw,1100px);background:#141923}#finishedVideo{max-height:78vh}/* Keep both editing panes in view; each scrolls independently of the video. */
+#previewDialog{width:min(90vw,1100px);background:#ffffff}#finishedVideo{max-height:78vh}/* Keep both editing panes in view; each scrolls independently of the video. */
 body:not(.preview-mode){position:fixed;inset:0;box-sizing:border-box;margin:0 auto;padding:8px 12px;
  display:flex;flex-direction:column;gap:6px}
 body:not(.preview-mode) header{flex-wrap:nowrap!important}

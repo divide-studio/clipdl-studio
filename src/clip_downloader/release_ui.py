@@ -1,6 +1,6 @@
 """Embedded publication panel; no external Studio frontend required."""
 HTML = r'''<style>
-#releaseDialog{width:min(900px,92vw);max-height:88vh;box-sizing:border-box;background:#1c2430;color:#eef;border:1px solid #567;border-radius:10px}
+#releaseDialog{width:min(900px,92vw);max-height:88vh;box-sizing:border-box;background:#ffffff;color:#252525;border:1px solid #dddddf;border-radius:16px}
 #releaseDialog form{display:grid;gap:12px}#releaseDialog label{display:block}#releaseDialog input:not([type=checkbox]),#releaseDialog textarea{width:100%;padding:6px;font:inherit;box-sizing:border-box}
 #releaseDialog textarea{min-height:110px}#releaseDialog .release-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #releaseDialog input[type=checkbox]{width:auto}#releaseStatus{white-space:pre-wrap}#releaseImage{max-width:45%;height:auto}#releaseVideo{max-width:100%;max-height:50vh}

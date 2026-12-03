@@ -78,6 +78,7 @@ def read_record(path):
     return {'path': str(path.resolve()), 'source_file': data['source_file'],
             'count': len(data['segments']), 'range': data['analyzed_range'],
             'created_at': created,
+            'title': ('[索引] ' if data.get('analysis_mode') == 'index' else '') + Path(data['source_file']).name,
             'elapsed_seconds': data.get('elapsed_seconds')}
 
 
@@ -176,10 +177,11 @@ def display_values(row):
 
 
 class AnalysisHistory:
-    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None, export_clip=None):
+    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None, export_clip=None, find_candidates=None):
         self.notebook, self.directory = notebook, directory
         self.open_clip_studio = open_clip_studio
         self.export_clip = export_clip
+        self.find_candidates = find_candidates
         self.studio_location = StringVar(value=studio)
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text='解析履歴')
@@ -322,6 +324,7 @@ class AnalysisHistory:
             ('結果フォルダを開く', lambda: self.open_folder(row, status), True),
             ('字幕付きMP4を書き出す', lambda: self.export_clip(row, status), self.export_clip is not None and not busy),
             ('ClipDL Studioで開く', lambda: self.open_clip_studio(row), self.open_clip_studio is not None),
+            ('字幕から候補を探す・区間を再解析', lambda: self.find_candidates(row), self.find_candidates is not None),
         ):
             self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')
         try:

@@ -21,7 +21,10 @@ class AnalysisPanel:
         self.save_settings = save_settings
         self.saved = saved if isinstance(saved, dict) else {}
         self.queue = DownloadQueue(limit=1, worker_target=analysis_worker)
+        self.reset_jobs = set()
         self.source = {}
+        self.auto_index = BooleanVar(value=self.saved.get("auto_index", True))
+        self.auto_indexed = set()
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text="文字起こし・解析")
         self.frame.columnconfigure(0, weight=1)
@@ -82,8 +85,12 @@ class AnalysisPanel:
         self.hotwords.insert("1.0", "\n".join(self.saved.get("hotwords", [])))
         self.corrections.insert("1.0", "\n".join(f"{a} => {b}" for a, b in
                                                 self.saved.get("corrections", DEFAULT_CORRECTIONS).items()))
-        ttk.Checkbutton(self.frame, text="Studio用AAC動画も作成する（元動画に近い追加容量が必要／再生に問題がある場合のみ）",
-                        variable=self.prepare_playback).grid(row=4, column=0, sticky="w", pady=8)
+        playback_options = ttk.Frame(self.frame)
+        playback_options.grid(row=4, column=0, sticky="ew", pady=8)
+        ttk.Checkbutton(playback_options, text="DL完了後に自動で索引字幕を作成（再生と並行）",
+                        variable=self.auto_index, command=self.save_auto_index).pack(anchor="w")
+        ttk.Checkbutton(playback_options, text="Studio用AAC動画も作成する（元動画に近い追加容量が必要／再生に問題がある場合のみ）",
+                        variable=self.prepare_playback).pack(anchor="w")
         actions = ttk.Frame(self.frame)
         actions.grid(row=5, column=0, sticky="ew", pady=8)
         self.save_button = ttk.Button(actions, text="設定を保存", command=self.save_configuration)
@@ -92,7 +99,9 @@ class AnalysisPanel:
         self.submit_button.pack(side="left")
         ttk.Button(actions, text="字幕から候補を探す", command=self.open_candidates).pack(side="left", padx=8)
         ttk.Button(actions, text="選択を停止", command=self.cancel_selected).pack(side="left", padx=8)
+        ttk.Button(actions, text="元動画を再生", command=self.play_source).pack(side="right", padx=8)
         ttk.Button(actions, text="結果フォルダ", command=self.open_result).pack(side="right")
+        ttk.Button(actions, text="全キューを削除・リセット", command=self.reset_queue).pack(side="left", padx=8)
         table_frame = ttk.Frame(self.frame)
         table_frame.grid(row=6, column=0, sticky="nsew")
         self.table = ttk.Treeview(table_frame, columns=("video", "range", "status", "elapsed", "completed"), show="headings")
@@ -110,6 +119,50 @@ class AnalysisPanel:
         self.table.bind("<Double-Button-1>", lambda _: self.open_result())
         ttk.Label(self.frame, textvariable=self.status, wraplength=850).grid(row=7, column=0, sticky="w", pady=8)
         self.update_mode()
+
+    def save_auto_index(self):
+        previous = self.saved.get("auto_index", True)
+        if not self.persist_configuration(dict(self.saved, auto_index=self.auto_index.get())):
+            self.auto_index.set(previous)
+            self.status.set("自動索引の設定を保存できませんでした。")
+
+    def enqueue_download_index(self, record):
+        """Queue new downloads without changing the selected tab or manual form."""
+        if not self.auto_index.get():
+            return False
+        path = Path(record["output"]).resolve()
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        if key in self.auto_indexed:
+            return False
+        if any(Path(job.request.url).resolve() == path and job.request.mode == "index"
+               and job.state in ("pending", "running", "done") for job in self.queue.jobs):
+            return False
+        request = AnalysisRequest(str(path), model="base", device=self.saved.get("device", "auto"),
+                                  hotwords=tuple(self.saved.get("hotwords", [])),
+                                  corrections=dict(self.saved.get("corrections", DEFAULT_CORRECTIONS)),
+                                  source=dict(record), mode="index", prepare_playback=False)
+        job = self.queue.add(request)
+        self.auto_indexed.add(key)
+        self.table.insert("", "end", iid=job.id)
+        self.refresh(job)
+        self.status.set("DL済み動画の索引をバックグラウンドで作成します。元動画は再生できます。")
+        # The regular poll starts one worker at a time, after this DL callback returns.
+        return True
+
+    def play_source(self):
+        selected = set(self.table.selection())
+        job = next((job for job in self.queue.jobs if job.id in selected), None)
+        if not job:
+            self.status.set("再生する解析の行を選択してください。処理中でも再生できます。")
+            return
+        try:
+            path = Path(job.request.url)
+            if not path.is_file():
+                raise FileNotFoundError("元動画が見つかりません。")
+            os.startfile(str(path))
+        except OSError as error:
+            self.status.set(f"再生できません: {error}")
 
     def bind_result_menu(self, show_menu):
         def popup(event):
@@ -193,6 +246,7 @@ class AnalysisPanel:
             raise ValueError("モデル・実行先を選び直してください。")
         return {"model": "base" if self.mode.get() == "index" else self.model.get(), "device": self.device.get(),
                 "mode": self.mode.get(), "prepare_playback": self.prepare_playback.get(),
+                "auto_index": self.auto_index.get(),
                 "hotwords": list(dict.fromkeys(s.strip() for s in
                                  self.hotwords.get("1.0", "end").splitlines() if s.strip())),
                 "corrections": parse_corrections(self.corrections.get("1.0", "end"))}
@@ -285,8 +339,43 @@ class AnalysisPanel:
                 self.status.set(job.progress)
         self.refresh(job)
 
+    def remove_deleted_result(self, path):
+        for job in list(self.queue.jobs):
+            output = (job.terminal or {}).get('result', {}).get('output')
+            if output and job.process is None and Path(output).resolve() == path:
+                self.table.delete(job.id)
+                self.queue.jobs.remove(job)
+                self.reset_jobs.discard(job.id)
+
+    def reset_queue(self):
+        if not self.queue.jobs:
+            self.status.set("解析キューは空です。")
+            return
+        # Keep running jobs until poll has joined their workers and cleaned temporary audio.
+        self.reset_jobs.update(job.id for job in self.queue.jobs)
+        for job in self.queue.jobs:
+            if job.id in self.reset_jobs:
+                self.queue.cancel(job)
+        self.finish_queue_reset()
+        if self.reset_jobs:
+            self.status.set("全キューをリセット中…実行中の解析が停止するまでお待ちください。")
+
+    def finish_queue_reset(self):
+        was_resetting = bool(self.reset_jobs)
+        for job in list(self.queue.jobs):
+            if job.id not in self.reset_jobs or job.process is not None:
+                continue
+            if job.stop_thread is not None and job.stop_thread.is_alive():
+                continue
+            self.table.delete(job.id)
+            self.queue.jobs.remove(job)
+            self.reset_jobs.discard(job.id)
+        if was_resetting and not self.reset_jobs:
+            self.status.set("全キューを削除・リセットしました。元動画と保存済みの解析結果は残っています。")
+
     def poll(self):
         self.queue.poll(self.event)
+        self.finish_queue_reset()
         for job in self.queue.jobs:
             self.refresh(job)
 

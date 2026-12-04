@@ -6,10 +6,11 @@ import queue
 import re
 import subprocess
 import threading
+import uuid
 import webbrowser
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from tkinter import Menu, StringVar, filedialog, ttk
+from tkinter import Menu, StringVar, filedialog, messagebox, ttk
 
 STUDIO = '/home/miki/project/my-work/vtuber-clip-studio'
 
@@ -80,6 +81,46 @@ def read_record(path):
             'created_at': created,
             'title': ('[索引] ' if data.get('analysis_mode') == 'index' else '') + Path(data['source_file']).name,
             'elapsed_seconds': data.get('elapsed_seconds')}
+
+
+def deletion_files(path):
+    path = Path(path).absolute()
+    if path.name != 'analysis.json' or path.parent.parent.name != 'analysis':
+        raise ValueError('標準のanalysisフォルダ内の元解析が対象です。Studio編集データは保護されています。')
+    for part in (path, *path.parents):
+        if part.is_symlink() or part.is_junction():
+            raise ValueError('リンクを含む解析は対象外です。')
+    if read_record(path).get('package') or any((path.parent / 'studio').glob('*/studio-package.json')):
+        raise ValueError('Studio編集データがある解析は保護されています。')
+    targets = [path]
+    subtitle = path.with_name('subtitles.srt')
+    if subtitle.exists():
+        targets.append(subtitle)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    for target in targets:
+        if target.is_symlink() or not target.is_file():
+            raise ValueError('字幕ファイルを確認できません。')
+        for key in ('source_file', 'original_source_file'):
+            if data.get(key) and Path(data[key]).resolve() == target.resolve():
+                raise ValueError('元動画として参照されたファイルは削除できません。')
+    return targets
+
+
+def delete_analysis_result(path):
+    targets = deletion_files(path)
+    suffix = '.deleted-' + uuid.uuid4().hex
+    moved = []
+    try:
+        # Hide only generated recognition files; preserve all other files and allow restoration.
+        for target in reversed(targets):
+            backup = target.with_name(target.name + suffix)
+            target.rename(backup)
+            moved.append((target, backup))
+    except OSError:
+        for target, backup in reversed(moved):
+            backup.rename(target)
+        raise
+    return targets[0]
 
 
 def scan_history(directory, extra_paths=()):
@@ -182,6 +223,8 @@ class AnalysisHistory:
         self.open_clip_studio = open_clip_studio
         self.export_clip = export_clip
         self.find_candidates = find_candidates
+        self.can_delete = lambda: True
+        self.on_deleted = lambda path: None
         self.studio_location = StringVar(value=studio)
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text='解析履歴')
@@ -325,6 +368,7 @@ class AnalysisHistory:
             ('字幕付きMP4を書き出す', lambda: self.export_clip(row, status), self.export_clip is not None and not busy),
             ('ClipDL Studioで開く', lambda: self.open_clip_studio(row), self.open_clip_studio is not None),
             ('字幕から候補を探す・区間を再解析', lambda: self.find_candidates(row), self.find_candidates is not None),
+            ('解析結果を削除', lambda: self.delete_selected(row, status), not busy),
         ):
             self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')
         try:
@@ -332,6 +376,39 @@ class AnalysisHistory:
         finally:
             self.menu.grab_release()
         return 'break'
+
+    def delete_selected(self, row=None, status=None):
+        row = row or self.selected()
+        status = status or self.status
+        if not row:
+            return
+        if self.opening or self.reviewing or not self.can_delete():
+            status.set('解析・書き出し等を停止し、動画ウィンドウを閉じてから削除してください。')
+            return
+        try:
+            targets = deletion_files(row['path'])
+            if not messagebox.askyesno('解析結果を削除',
+                    f"{row.get('title', '')}\n\n" + '\n'.join(str(p) for p in targets) +
+                    '\n\n生成した字幕と解析JSONを履歴から削除します。'
+                    '\n元動画・書き出し動画・その他のファイルは残ります。'
+                    '\n復元用に同じフォルダへ .deleted- 付きの名前で保持します。\n\n削除しますか？',
+                    parent=self.frame, default='no'):
+                return
+            if not self.can_delete():
+                raise ValueError('処理が開始されたため削除を中止しました。')
+            path = delete_analysis_result(row['path']).resolve()
+            self.on_deleted(path)
+            self.extra_paths = {p for p in self.extra_paths if Path(p).resolve() != path}
+            self.invalidate()
+            for iid, existing in list(self.rows.items()):
+                if Path(existing['path']).resolve() == path:
+                    self.table.delete(iid)
+                    del self.rows[iid]
+            self.sync_review_report()
+            status.set('解析結果を削除しました。元動画と復元用バックアップは残っています。')
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.invalidate()
+            status.set(f'解析結果を削除できません: {error}')
 
     def selected(self):
         selection = self.table.selection()

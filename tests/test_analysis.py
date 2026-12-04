@@ -19,6 +19,101 @@ from clip_downloader.app import Application
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_automatic_index_keeps_tab_and_playback_available(self):
+        from clip_downloader.download import DownloadRequest
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Path(directory) / 'settings.json'
+            with patch('clip_downloader.app.settings_file', return_value=settings):
+                root = tk.Tk()
+                app = Application(root)
+                try:
+                    video = Path(directory) / 'video.mp4'
+                    video.write_bytes(b'video')
+                    panel = app.analysis
+                    tab = app.notebook.select()
+                    form = (panel.path.get(), panel.model.get(), panel.mode.get())
+                    job = app.downloads.add(DownloadRequest('https://youtu.be/abcdefghijk', directory))
+                    app.table.insert('', 'end', iid=job.id)
+                    job.terminal = {'result': {'output': str(video), 'title': 'test'}}
+                    for state in ('error', 'cancelled', 'skipped'):
+                        job.state = state
+                        app.handle_event(job, {'type': 'finished'})
+                    self.assertEqual(len(panel.queue.jobs), 0)
+                    job.state = 'done'
+                    app.handle_event(job, {'type': 'finished'})
+                    app.handle_event(job, {'type': 'finished'})
+                    self.assertEqual(len(panel.queue.jobs), 1)
+                    request = panel.queue.jobs[0].request
+                    self.assertEqual((request.model, request.mode, request.start), ('base', 'index', None))
+                    self.assertFalse(request.prepare_playback)
+                    self.assertEqual(app.notebook.select(), tab)
+                    self.assertEqual((panel.path.get(), panel.model.get(), panel.mode.get()), form)
+                    panel.queue.jobs[0].state = 'running'
+                    panel.table.selection_set(panel.queue.jobs[0].id)
+                    with patch('clip_downloader.analysis_ui.os.startfile') as play:
+                        panel.play_source()
+                        play.assert_called_once_with(str(video))
+                    panel.auto_index.set(False)
+                    panel.save_auto_index()
+                    self.assertFalse(json.loads(settings.read_text(encoding='utf-8'))['analysis']['auto_index'])
+                    self.assertFalse(panel.enqueue_download_index({'output': 'missing.mp4'}))
+                    app.closing = True
+                    with patch.object(panel, 'enqueue_download_index') as enqueue:
+                        app.handle_event(job, {'type': 'finished'})
+                        enqueue.assert_not_called()
+                finally:
+                    for task in root.tk.call('after', 'info'):
+                        root.after_cancel(task)
+                    root.destroy()
+
+    def test_reset_queue_waits_for_worker_and_keeps_new_jobs_and_results(self):
+        from clip_downloader.analysis_ui import AnalysisPanel
+        from clip_downloader.jobs import DownloadQueue
+        root = tk.Tk()
+        try:
+            from tkinter import ttk
+            panel = AnalysisPanel(ttk.Notebook(root), {}, lambda: True)
+            with tempfile.TemporaryDirectory() as directory:
+                video = Path(directory) / 'video.mp4'
+                video.write_bytes(b'original')
+                folder = video.parent / 'analysis' / 'result'
+                folder.mkdir(parents=True)
+                result = folder / 'analysis.json'
+                result.write_text('{}', encoding='utf-8')
+                audio = folder / 'audio.part.wav'
+                audio.write_bytes(b'temporary')
+                for state in ('done', 'error', 'pending', 'running'):
+                    job = panel.queue.add(AnalysisRequest(str(video)))
+                    job.state = state
+                    panel.table.insert('', 'end', iid=job.id)
+                active = panel.queue.jobs[-1]
+                active.folder = str(folder)
+                active.process = object()
+                def cancel(job):
+                    if job.state == 'pending':
+                        job.state = 'cancelled'
+                with patch.object(panel.queue, 'cancel', side_effect=cancel):
+                    panel.reset_queue()
+                self.assertEqual(panel.queue.jobs, [active])
+                self.assertTrue(audio.exists())
+                later = panel.queue.add(AnalysisRequest(str(video)))
+                panel.table.insert('', 'end', iid=later.id)
+                active.process = None
+                active.state = 'cancelled'
+                panel.event(active, {'type': 'finished'})
+                panel.finish_queue_reset()
+                self.assertEqual(panel.queue.jobs, [later])
+                self.assertFalse(panel.reset_jobs)
+                self.assertTrue(result.exists())
+                self.assertEqual(video.read_bytes(), b'original')
+                self.assertFalse(audio.exists())
+                panel.reset_queue()
+                self.assertFalse(panel.queue.jobs)
+                self.assertFalse(panel.table.get_children())
+                self.assertIsInstance(panel.queue, DownloadQueue)
+        finally:
+            root.destroy()
+
     def test_corrections_longest_match_and_no_cascade(self):
         rules = parse_corrections('ミオシャ => ミオしゃ\nミオ => 大神ミオ\n不要 => ')
         self.assertEqual(correct_text('ミオシャ、ミオ 不要', rules), 'ミオしゃ、大神ミオ ')

@@ -101,6 +101,8 @@ class Application:
         self.root = root
         self.closing = False
         saved = load_settings()
+        self.usage_notice_version = saved.get("usage_notice_version", 0)
+        self.usage_notice = None
         font_size = saved.get("font_size")
         self.font_size = font_size if type(font_size) is int and font_size in FONT_SIZES else DEFAULT_FONT_SIZE
         apply_theme(root)
@@ -212,6 +214,11 @@ class Application:
                                                 open_clip_studio=self.library.open_clip_studio,
                                                 export_clip=self.library.export_analysis)
         self.analysis_history.find_candidates = self.analysis.open_candidates
+        self.analysis_history.can_delete = lambda: (
+            not self.analysis.queue.busy and not self.analysis.queue.active
+            and not self.downloads.busy and not self.downloads.active
+            and not self.library.players)
+        self.analysis_history.on_deleted = self.analysis.remove_deleted_result
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
         appearance = ttk.Frame(self.notebook, padding=18)
         self.notebook.add(appearance, text="設定")
@@ -226,6 +233,8 @@ class Application:
             row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         from clip_downloader.characters import CharacterEditor
         self.character_editor = CharacterEditor(appearance)
+        ttk.Button(appearance, text="利用上の注意・免責事項", command=self.show_usage_notice).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=8)
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -233,6 +242,22 @@ class Application:
         root.after(150, self.poll)
         self.notebook.select(self.calendar.frame)
         self.restore_downloads()
+
+    def show_usage_notice(self):
+        from clip_downloader.usage_notice import UsageNotice
+        if self.usage_notice and self.usage_notice.window.winfo_exists():
+            self.usage_notice.window.lift()
+            return
+        self.usage_notice = UsageNotice(self.root, self.acknowledge_usage_notice)
+
+    def acknowledge_usage_notice(self):
+        from clip_downloader.usage_notice import NOTICE_VERSION
+        previous = self.usage_notice_version
+        self.usage_notice_version = NOTICE_VERSION
+        if not self.save_settings():
+            self.usage_notice_version = previous
+            return False
+        return True
 
     def restore_downloads(self):
         if not settings_file().with_name("download-queue.db").is_file():
@@ -406,6 +431,7 @@ class Application:
                                              "quality": self.quality.get(),
                                              "parallel": self.downloads.limit,
                                              "font_size": self.font_size,
+                                             "usage_notice_version": self.usage_notice_version,
                                              "analysis": self.analysis.saved,
                                              "youtube_oauth_file": self.youtube.client_file.get(),
                                              "studio_wsl_path": self.analysis_history.studio_location.get().strip()}, ensure_ascii=False),
@@ -515,6 +541,11 @@ class Application:
                     self.forget_download(job)
                 self.library.invalidate()
             result = (job.terminal or {}).get("result", {})
+            if job.state == "done" and isinstance(job.request, DownloadRequest) and not self.closing:
+                try:
+                    self.analysis.enqueue_download_index(result)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    self.append_log(f"[{job.id}] 自動索引を追加できません: {error}")
             self.append_log(f"[{job.id}] {job.progress}: {result.get('output', '')}")
         self.refresh_row(job)
 
@@ -589,6 +620,10 @@ def main():
     import tkinter as tk
     root = tk.Tk()
     app = Application(root)
+    from clip_downloader.usage_notice import NOTICE_VERSION
+    if (not any((args.smoke, args.smoke_download, args.smoke_search, args.smoke_analysis))
+            and app.usage_notice_version != NOTICE_VERSION):
+        root.after_idle(app.show_usage_notice)
     smoke_ok = []
     if args.smoke_download:
         if not args.smoke_directory:

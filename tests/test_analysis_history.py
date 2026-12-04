@@ -30,6 +30,56 @@ def fixture(root, name='result'):
 
 
 class HistoryTests(unittest.TestCase):
+    def test_delete_generated_files_only_and_restore(self):
+        from clip_downloader.analysis_history import delete_analysis_result, deletion_files
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = fixture(root)
+            subtitle = path.with_name('subtitles.srt')
+            subtitle.write_text('subtitle', encoding='utf-8')
+            exported = path.with_name('export.mp4')
+            exported.write_bytes(b'keep')
+            original = path.read_bytes()
+            delete_analysis_result(path)
+            self.assertFalse(path.exists())
+            self.assertFalse(subtitle.exists())
+            self.assertEqual(scan_history(root), ([], 0))
+            self.assertEqual(exported.read_bytes(), b'keep')
+            self.assertTrue((root / '日本語 sample.mp4').exists())
+            for name in ('analysis.json', 'subtitles.srt'):
+                next(path.parent.glob(name + '.deleted-*')).rename(path.with_name(name))
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(len(scan_history(root)[0]), 1)
+            package = path.parent / 'studio' / 'test' / 'studio-package.json'
+            package.parent.mkdir(parents=True)
+            package.write_text('{}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                deletion_files(path)
+            with self.assertRaises(ValueError):
+                deletion_files(exported)
+
+    def test_delete_confirmation_cancel_and_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = fixture(Path(directory))
+            root = tk.Tk()
+            try:
+                history = AnalysisHistory(ttk.Notebook(root), tk.StringVar(value=directory))
+                row = read_record(path)
+                with patch('clip_downloader.analysis_history.messagebox.askyesno', return_value=False):
+                    history.delete_selected(row)
+                self.assertTrue(path.exists())
+                history.can_delete = lambda: False
+                with patch('clip_downloader.analysis_history.messagebox.askyesno') as confirm:
+                    history.delete_selected(row)
+                    confirm.assert_not_called()
+                history.can_delete = lambda: True
+                with patch('clip_downloader.analysis_history.messagebox.askyesno', return_value=True), patch.object(history, 'on_deleted') as deleted:
+                    history.delete_selected(row)
+                    deleted.assert_called_once_with(path.resolve())
+                self.assertFalse(path.exists())
+            finally:
+                root.destroy()
+
     def test_old_new_incomplete_corrupt_dedup_and_path_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

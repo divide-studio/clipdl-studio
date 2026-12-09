@@ -57,10 +57,8 @@ class AnalysisRequest:
     prepare_playback: bool = False
 
     def validate(self):
-        if self.mode not in ("precise", "index"):
+        if self.mode != "precise":
             raise ValueError("解析モードが不正です。")
-        if self.mode == "index" and (self.model != "base" or self.start is not None or self.end is not None):
-            raise ValueError("索引用はbaseモデル・全編で実行してください。")
         path = Path(self.url)
         if not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".mp4":
             raise ValueError("解析するMP4を選択してください。")
@@ -188,8 +186,8 @@ def run_analysis(request, emit):
         # Preserve the original audio clock. VAD concatenation can shift word
         # alignment around music, laughter and overlapping speech. Do not
         # remove samples from the timeline before recognition.
-        segments, info = model.transcribe(read_audio(audio), language="ja", beam_size=1 if request.mode == "index" else 5,
-                                          word_timestamps=request.mode != "index", vad_filter=False,
+        segments, info = model.transcribe(read_audio(audio), language="ja", beam_size=5,
+                                          word_timestamps=True, vad_filter=False,
                                           condition_on_previous_text=False,
                                           hotwords=", ".join(request.hotwords) or None)
         rows = []

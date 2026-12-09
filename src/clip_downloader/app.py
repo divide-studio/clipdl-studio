@@ -18,9 +18,11 @@ import imageio_ffmpeg
 
 from clip_downloader.analysis_history import STUDIO, AnalysisHistory
 from clip_downloader.analysis_ui import AnalysisPanel
+from clip_downloader.app_version import window_title
 from clip_downloader.download import DownloadRequest, deno_path, parse_time
 from clip_downloader.jobs import DownloadQueue
 from clip_downloader.library import DownloadLibrary
+from clip_downloader.operation_history import OperationHistory
 from clip_downloader.research import ResearchTab
 from clip_downloader.search import VideoSearch
 from clip_downloader.stream_calendar import CalendarTab
@@ -101,6 +103,11 @@ class Application:
         self.root = root
         self.closing = False
         saved = load_settings()
+        from clip_downloader.codex_settings import EFFORTS, review_options
+        try:
+            self.codex_review = review_options(**saved.get('codex_review', {}))
+        except (TypeError, ValueError):
+            self.codex_review = review_options()
         self.usage_notice_version = saved.get("usage_notice_version", 0)
         self.usage_notice = None
         font_size = saved.get("font_size")
@@ -121,7 +128,7 @@ class Application:
         self.start_time = tk.StringVar(value="00:00:00")
         self.end_time = tk.StringVar(value="00:00:30")
         self.status = tk.StringVar(value="URLを1行に1件入力してください。")
-        root.title("ClipDL Studio")
+        root.title(window_title())
         root.geometry(f"{min(1440, root.winfo_screenwidth()-80)}x{min(1000, root.winfo_screenheight()-100)}")
         root.minsize(780, 650)
         ttk.Style(root).configure("Main.TNotebook.Tab", padding=("7p", "5p"))
@@ -235,6 +242,26 @@ class Application:
         self.character_editor = CharacterEditor(appearance)
         ttk.Button(appearance, text="利用上の注意・免責事項", command=self.show_usage_notice).grid(
             row=3, column=0, columnspan=3, sticky="w", pady=8)
+        codex_box = ttk.LabelFrame(appearance, text="Codex 日本語チェック", padding=10)
+        codex_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=8)
+        self.codex_model = tk.StringVar(value=self.codex_review["model"])
+        self.codex_effort = tk.StringVar(value=self.codex_review["reasoning_effort"])
+        ttk.Label(codex_box, text="モデル").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(codex_box, textvariable=self.codex_model,
+                     values=("gpt-6.1-sol", "gpt-6-sol"), width=24).grid(row=0, column=1, padx=8)
+        ttk.Label(codex_box, text="推論の強さ").grid(row=1, column=0, sticky="w")
+        ttk.Combobox(codex_box, textvariable=self.codex_effort,
+                     values=EFFORTS, state="readonly", width=24).grid(row=1, column=1, padx=8, pady=6)
+        ttk.Button(codex_box, text="保存", command=self.save_codex_options).grid(row=0, column=2, rowspan=2)
+        self.codex_status = tk.StringVar()
+        ttk.Label(codex_box, textvariable=self.codex_status).grid(row=2, column=0, columnspan=3, sticky="w")
+        self.analysis_history.review_options = lambda: dict(self.codex_review)
+        self.operation_history = OperationHistory(self.notebook,
+            settings_file().with_name("operation-history.db"), self.reopen_operation)
+        self.library.on_open_player = self.record_player_operation
+        self.analysis.on_open = lambda record: self.operation_history.record({
+            "screen": "文字起こし・解析", "path": record["output"],
+            "title": record.get("title") or Path(record["output"]).stem})
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -398,7 +425,37 @@ class Application:
         self.notebook.select(self.download_frame)
         return job
 
+    def record_player_operation(self, path, record, subtitles, studio):
+        entry = {"screen": "ClipStudio" if studio else "下見・範囲クリップ",
+                 "path": str(path), "title": record.get("title") or Path(path).stem}
+        if subtitles:
+            entry["subtitles"] = str(subtitles)
+        for key in ("source_url", "range"):
+            if key in record:
+                entry[key] = record[key]
+        self.operation_history.record(entry)
+
+    def reopen_operation(self, entry):
+        screen = entry["screen"]
+        if screen in ("ClipStudio", "下見・範囲クリップ"):
+            self.library.open_player(Path(entry["path"]), entry,
+                Path(entry["subtitles"]) if entry.get("subtitles") else None,
+                studio=screen == "ClipStudio")
+        elif screen == "文字起こし・解析" and entry.get("path"):
+            self.analysis.open(dict(entry, output=entry["path"]))
+        else:
+            for tab in self.notebook.tabs():
+                if self.notebook.tab(tab, "text") == screen:
+                    self.notebook.select(tab)
+                    return
+            raise ValueError("この画面は現在利用できません。")
+
     def tab_changed(self, _event=None):
+        if hasattr(self, "operation_history"):
+            selected_tab = self.notebook.select()
+            if selected_tab and selected_tab != str(self.operation_history.frame):
+                screen = self.notebook.tab(selected_tab, "text")
+                self.operation_history.record({"screen": screen})
         if self.analysis_history.visible:
             self.analysis_history.reload()
         if self.library.visible:
@@ -422,6 +479,21 @@ class Application:
             self.font_size = previous
             self.font_size_status.set("文字サイズを保存できませんでした。")
 
+    def save_codex_options(self):
+        from clip_downloader.codex_settings import review_options
+        try:
+            options = review_options(self.codex_model.get().strip(), self.codex_effort.get())
+        except ValueError as error:
+            self.codex_status.set(str(error))
+            return
+        previous = self.codex_review
+        self.codex_review = options
+        if self.save_settings():
+            self.codex_status.set("保存しました。次回の日本語チェックから適用します。")
+        else:
+            self.codex_review = previous
+            self.codex_status.set("設定を保存できませんでした。")
+
     def save_settings(self):
         try:
             target = settings_file()
@@ -433,6 +505,7 @@ class Application:
                                              "font_size": self.font_size,
                                              "usage_notice_version": self.usage_notice_version,
                                              "analysis": self.analysis.saved,
+                                             "codex_review": self.codex_review,
                                              "youtube_oauth_file": self.youtube.client_file.get(),
                                              "studio_wsl_path": self.analysis_history.studio_location.get().strip()}, ensure_ascii=False),
                                  encoding="utf-8")
@@ -541,11 +614,6 @@ class Application:
                     self.forget_download(job)
                 self.library.invalidate()
             result = (job.terminal or {}).get("result", {})
-            if job.state == "done" and isinstance(job.request, DownloadRequest) and not self.closing:
-                try:
-                    self.analysis.enqueue_download_index(result)
-                except (OSError, ValueError, KeyError, TypeError) as error:
-                    self.append_log(f"[{job.id}] 自動索引を追加できません: {error}")
             self.append_log(f"[{job.id}] {job.progress}: {result.get('output', '')}")
         self.refresh_row(job)
 

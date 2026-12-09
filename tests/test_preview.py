@@ -57,7 +57,7 @@ class PreviewTests(unittest.TestCase):
                         page = response.read().decode()
                     self.assertNotIn('id="topicStart"', page)
                     self.assertNotIn('id="topicEnd"', page)
-                    self.assertEqual('id="topicName"' in page, editing)
+                    self.assertIn('id="topicName"', page)
                     self.assertEqual('id="cueList"' in page, editing)
                     draft = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
                     self.assertEqual(draft['ranges'], [[1, 3]])
@@ -76,7 +76,9 @@ class PreviewTests(unittest.TestCase):
             source.touch()
             db = root / 'drafts.db'
             state = {'ranges': [[5, 8], [1, 2]], 'selected': 1, 'start': '1.2',
-                     'end': '2', 'zoom': '150%', 'revision': 0}
+                     'end': '2', 'zoom': '150%', 'revision': 0,
+                     'reviewPosition': 123.4, 'reviewRate': 1.5,
+                     'topicTitles': ['候補その1', '候補その2'], 'topicInput': '候補その2', 'topicTitle': '全体のトピック'}
             server = PreviewServer(db)
             try:
                 url = server.add(source, directory, {})
@@ -140,6 +142,14 @@ class PreviewTests(unittest.TestCase):
                     pass
                 server.poll(requests.append)
                 self.assertEqual(requests[-1].intervals, ((4, 5), (1, 2), (4, 4.5)))
+                body = {'ranges': [[4, 5], [1, 2]], 'topicTitle': '全体の話題',
+                        'rangeTitles': ['導入', '本編']}
+                with urlopen(Request(url+'clip', data=json.dumps(body).encode(),
+                                     headers={'Content-Type': 'application/json'})):
+                    pass
+                server.poll(requests.append)
+                self.assertEqual(requests[-1].title, '全体の話題')
+                self.assertEqual(requests[-1].range_titles, ('導入', '本編'))
                 for invalid in ([], [[2, 1]], [[0]], [[0, float('nan')]], [[0, 1]]*101, 'bad'):
                     with self.assertRaises(HTTPError) as rejected:
                         post_ranges(invalid)

@@ -75,8 +75,7 @@ class CaptionTests(unittest.TestCase):
         self.assertLessEqual(layout['bodyY'] + len(layout['description'].splitlines())*layout['bodySize']*1.3, 600)
         self.assertEqual(layout['title'].replace('\n', ''), 'W'*64+'語'*32)
         track['intro']['title'] += '超'
-        with self.assertRaisesRegex(ValueError, '32文字'):
-            intro_layout(track, 1280)
+        self.assertGreaterEqual(intro_layout(track, 1280)['size'], 32)
         self.assertEqual(len(track['intro']['title']), 33)
 
     def test_untranslated_commentary_stays_visible_in_english_mode(self):

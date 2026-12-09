@@ -21,12 +21,19 @@ def caption_track(data):
     if (mode not in ('off', 'ja', 'en', 'both') or position not in ('top', 'bottom')
             or size not in (26, 34, 44)):
         raise ValueError('字幕の表示設定を確認してください。')
+    if not isinstance(data.get('sectionTitle', ''), str) or len(data.get('sectionTitle', '')) > 100:
+        raise ValueError('区間タイトルは100文字以内で指定してください。')
     if not isinstance(data.get('showIcons', True), bool):
         raise TypeError('アイコン表示の設定を確認してください。')
     points = data.get('thumbnail_reference_times', [])
     if (not isinstance(points, list) or len(points) > 100
             or any(type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= 1e9 for t in points)):
         raise ValueError('サムネ参考ポイントは有効な時刻を100件以内で指定してください。')
+    order = data.get('speakerOrder', [])
+    if (not isinstance(order, list) or len(order) > 256
+            or any(not isinstance(name, str) or not name.strip() or len(name) > 80 for name in order)
+            or len(set(order)) != len(order)):
+        raise ValueError('話者の数字キー設定が不正です。')
     positions = data.get('speakerPositions', {})
     if (not isinstance(positions, dict) or len(positions) > 256
             or any(not isinstance(name, str) or len(name) > 80 or value not in ('top', 'bottom')
@@ -46,7 +53,7 @@ def caption_track(data):
             or len(intro.get('description', '')) > 1000
             or any(not isinstance(intro.get(k, ''), str) or len(intro.get(k, '')) > 4000
                    for k in ('title_en', 'description_en'))
-            or len(intro['title']) > 200 or not isinstance(intro.get('ids'), list)
+            or len(intro['title']) > 4000 or not isinstance(intro.get('ids'), list)
             or len(intro['ids']) > 10
             or any(not isinstance(value, str) or len(value) > 80 for value in intro['ids'])):
         raise ValueError('イントロのタイトルまたはTL指定を確認してください。')
@@ -63,6 +70,8 @@ def caption_track(data):
             raise ValueError('話者名が不正です。')
         icon_bytes(encoded)
     for row in rows:
+        if isinstance(row, dict) and not isinstance(row.get('hidden', False), bool):
+            raise TypeError('字幕の非表示設定を確認してください。')
         if (not isinstance(row, dict)
                 or not all(type(row[k]) in (int, float) and math.isfinite(row[k])
                            for k in ('start', 'end'))
@@ -98,7 +107,8 @@ def caption_sources(source):
 def import_rows(path):
     studio = path.name == 'result.json'
     segments = json.loads(path.read_text(encoding='utf-8'))['segments']
-    rows = [{'start': row['start'], 'end': row['end'],
+    rows = [{**({'source_id': row['id']} if isinstance(row.get('id'), str) else {}),
+             'start': row['start'], 'end': row['end'],
              'ja': row['source_text' if studio else 'text'],
              'en': (row.get('translations') or {}).get('en', ''),
              **({'speaker': speaker} if isinstance(speaker := (
@@ -177,13 +187,15 @@ def intro_text(track, key):
     return ja
 
 
-INTRO_LIMITS = {'title': 32, 'description': 80, 'title_en': 64, 'description_en': 160}
+INTRO_LIMITS = {'description': 80, 'description_en': 160}
+INTRO_MIN_TITLE_SIZE = 32
+INTRO_MAX_TITLE_SIZE = 44
 
 
 def title_layout(title, description, width):
     if not math.isfinite(width) or not 200 <= width <= 10000:
         raise ValueError('動画の縦横比を確認してください。')
-    for size in range(44, 31, -1):
+    for size in range(INTRO_MAX_TITLE_SIZE, INTRO_MIN_TITLE_SIZE-1, -1):
         body_size = max(24, round(size * .64))
         heading = wrapped_caption(title, caption_font(size), width*.76)
         body = wrapped_caption(description, caption_font(body_size), width*.76) if description else ''
@@ -194,7 +206,7 @@ def title_layout(title, description, width):
             return {'title': heading, 'description': body, 'size': size, 'bodySize': body_size,
                     'titleY': (720-total)/2, 'bodyY': (720-total)/2+heading_height+24,
                     'width': width}
-    raise ValueError('イントロが枠に収まりません。タイトル・解説または改行を減らしてください。')
+    raise ValueError('読みやすさのため見出しは32px（720p基準）未満にしません。このサイズでは枠に収まらないため、タイトル・解説を短くするか余分な改行を減らしてください。')
 
 
 def intro_layout(track, width):
@@ -221,6 +233,8 @@ def display_rows(track):
     if track['mode'] == 'off':
         return []
     for row in track['rows']:
+        if row.get('hidden'):
+            continue
         if not any(row.get(lang, '').strip() for lang in row_languages(track, row)):
             continue
         top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
@@ -255,13 +269,46 @@ def caption_lines(track, row, width):
     return lines
 
 
+def section_top(track, width, elapsed=0):
+    return 92 if track.get('sectionTitle', '').strip() and elapsed < 3 else 720*.04
+
+
+def section_rows(track, start, end):
+    rows = display_rows(track)
+    boundary = start + 3
+    if not track.get('sectionTitle', '').strip() or boundary >= end:
+        return rows
+    result = []
+    for row in rows:
+        if row['start'] < boundary < row['end']:
+            result.extend((dict(row, end=boundary), dict(row, start=boundary)))
+        else:
+            result.append(row)
+    return result
+
+
 def write_ass(path, track, start, end, width=1280, *, centered=False):
-    if not track or track['mode'] == 'off':
+    if not track or (track['mode'] == 'off' and not track.get('sectionTitle', '').strip()):
         return False
     scale = 1
     alignment = 8 if track['position'] == 'top' else 2
     events = []
-    for row in display_rows(track):
+    heading = track.get('sectionTitle', '').strip() if not centered else ''
+    if heading:
+        height, size = 88, 48
+        font = caption_font(size)
+        limit = width*(1-64/1920)
+        heading = heading.replace('\n', ' ').replace('\r', ' ')
+        if font.getlength(heading) > limit:
+            while heading and font.getlength(heading+'…') > limit:
+                heading = heading[:-1]
+            heading += '…'
+        period = f'{ass_time(0)},{ass_time(min(3, end-start))},Default,,0,0,0,,'
+        events.append('Dialogue: 3,' + period + r'{\an7\pos(0,0)\bord0\shad0\1c&H110A06&\1a&H59&\p1}'
+                      + f'm 0 0 l {width} 0 {width} {height} 0 {height}')
+        events.append('Dialogue: 4,' + period + rf'{{\an5\pos({width/2},{height/2})\fs{size}\bord0\shad0\1c&HFFFFFF&}}'
+                      + ass_text(heading))
+    for row in ([] if track['mode'] == 'off' else section_rows(track, start, end)):
         a, b = max(start, row['start']) - start, min(end, row['end']) - start
         if centered:
             if b <= a:
@@ -290,7 +337,7 @@ def write_ass(path, track, start, end, width=1280, *, centered=False):
         icon_size = min(width*.065, 720*.12)*scale if spoken else 0
         panel_height = max(icon_size, text_height) + 24
         top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
-        panel_y = 720*.04 if top else max(720*.04, 720*.96-panel_height)
+        panel_y = section_top(track, width, a) if top else max(720*.04, 720*.96-panel_height)
         x = width*.148
         shape = panel_path(width*.704, panel_height, radius=18.667)
         prefix = f'{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
@@ -378,7 +425,7 @@ def icon_filter(work, track, start, end, width=1280):
     if not track or track['mode'] == 'off' or not track.get('showIcons', True):
         return None
     grouped = {}
-    for row in display_rows(track):
+    for row in section_rows(track, start, end):
         name = row.get('speaker')
         if name not in track.get('icons', {}) or not any(row[k].strip() for k in row_languages(track, row)):
             continue
@@ -387,7 +434,7 @@ def icon_filter(work, track, start, end, width=1280):
             top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
             lines = caption_lines(track, row, width)
             block = max(min(width*.065,720*.12), sum(line['height'] for line in lines))
-            y = (.04 if top else max(.04,.96-(block+24)/720))+12/720
+            y = (section_top(track, width, a)/720 if top else max(.04,.96-(block+24)/720))+12/720
             grouped.setdefault((name, y), []).append((a, b))
     for index, ((name, y), periods) in enumerate(grouped.items()):
         encoded = track['icons'][name]

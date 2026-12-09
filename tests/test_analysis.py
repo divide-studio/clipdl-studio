@@ -19,52 +19,23 @@ from clip_downloader.app import Application
 
 
 class AnalysisTests(unittest.TestCase):
-    def test_automatic_index_keeps_tab_and_playback_available(self):
-        from clip_downloader.download import DownloadRequest
-        with tempfile.TemporaryDirectory() as directory:
-            settings = Path(directory) / 'settings.json'
-            with patch('clip_downloader.app.settings_file', return_value=settings):
-                root = tk.Tk()
-                app = Application(root)
-                try:
-                    video = Path(directory) / 'video.mp4'
-                    video.write_bytes(b'video')
-                    panel = app.analysis
-                    tab = app.notebook.select()
-                    form = (panel.path.get(), panel.model.get(), panel.mode.get())
-                    job = app.downloads.add(DownloadRequest('https://youtu.be/abcdefghijk', directory))
-                    app.table.insert('', 'end', iid=job.id)
-                    job.terminal = {'result': {'output': str(video), 'title': 'test'}}
-                    for state in ('error', 'cancelled', 'skipped'):
-                        job.state = state
-                        app.handle_event(job, {'type': 'finished'})
-                    self.assertEqual(len(panel.queue.jobs), 0)
-                    job.state = 'done'
-                    app.handle_event(job, {'type': 'finished'})
-                    app.handle_event(job, {'type': 'finished'})
-                    self.assertEqual(len(panel.queue.jobs), 1)
-                    request = panel.queue.jobs[0].request
-                    self.assertEqual((request.model, request.mode, request.start), ('base', 'index', None))
-                    self.assertFalse(request.prepare_playback)
-                    self.assertEqual(app.notebook.select(), tab)
-                    self.assertEqual((panel.path.get(), panel.model.get(), panel.mode.get()), form)
-                    panel.queue.jobs[0].state = 'running'
-                    panel.table.selection_set(panel.queue.jobs[0].id)
-                    with patch('clip_downloader.analysis_ui.os.startfile') as play:
-                        panel.play_source()
-                        play.assert_called_once_with(str(video))
-                    panel.auto_index.set(False)
-                    panel.save_auto_index()
-                    self.assertFalse(json.loads(settings.read_text(encoding='utf-8'))['analysis']['auto_index'])
-                    self.assertFalse(panel.enqueue_download_index({'output': 'missing.mp4'}))
-                    app.closing = True
-                    with patch.object(panel, 'enqueue_download_index') as enqueue:
-                        app.handle_event(job, {'type': 'finished'})
-                        enqueue.assert_not_called()
-                finally:
-                    for task in root.tk.call('after', 'info'):
-                        root.after_cancel(task)
-                    root.destroy()
+    def test_legacy_index_settings_use_precise_large_model(self):
+        from tkinter import ttk
+
+        from clip_downloader.analysis_ui import AnalysisPanel
+        root = tk.Tk()
+        try:
+            panel = AnalysisPanel(ttk.Notebook(root), {
+                'mode': 'index', 'model': 'base', 'auto_index': True}, lambda: True)
+            self.assertEqual(panel.model.get(), 'large-v3')
+            config = panel.read_configuration()
+            self.assertEqual(config['mode'], 'precise')
+            self.assertNotIn('auto_index', config)
+            self.assertFalse(hasattr(panel, 'enqueue_download_index'))
+            with self.assertRaises(ValueError):
+                AnalysisRequest('missing.mp4', model='large-v3', mode='precise').validate()
+        finally:
+            root.destroy()
 
     def test_reset_queue_waits_for_worker_and_keeps_new_jobs_and_results(self):
         from clip_downloader.analysis_ui import AnalysisPanel
@@ -194,7 +165,7 @@ class AnalysisTests(unittest.TestCase):
                 self.assertFalse(list(Path(directory).rglob('audio.part.wav')))
                 self.assertFalse((Path(directory)/'analysis-media').exists())
 
-    def test_index_and_precise_extract_directly_without_video_copy(self):
+    def test_full_and_range_extract_directly_without_video_copy(self):
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory)/'video.mp4'
             video.write_bytes(b'original')
@@ -206,14 +177,14 @@ class AnalysisTests(unittest.TestCase):
                  patch('clip_downloader.analysis.read_audio', return_value=None), \
                  patch('faster_whisper.WhisperModel') as model:
                 model.return_value.transcribe.side_effect = lambda *a, **kw: (iter([segment]), SimpleNamespace(language='ja'))
-                result = run_analysis(AnalysisRequest(str(video), model='base', mode='index'), lambda _: None)
+                result = run_analysis(AnalysisRequest(str(video), model='large-v3', mode='precise'), lambda _: None)
                 prepare.assert_not_called()
                 data = json.loads(Path(result['output']).read_text(encoding='utf-8'))
-                self.assertEqual(data['analysis_mode'], 'index')
+                self.assertEqual(data['analysis_mode'], 'precise')
                 self.assertEqual(data['source_file'], str(video))
                 self.assertEqual(data['analyzed_range'], [0, 120])
-                self.assertEqual(model.return_value.transcribe.call_args.kwargs['beam_size'], 1)
-                self.assertFalse(model.return_value.transcribe.call_args.kwargs['word_timestamps'])
+                self.assertEqual(model.return_value.transcribe.call_args.kwargs['beam_size'], 5)
+                self.assertTrue(model.return_value.transcribe.call_args.kwargs['word_timestamps'])
                 result = run_analysis(AnalysisRequest(str(video), 60, 70), lambda _: None)
                 prepare.assert_not_called()
                 data = json.loads(Path(result['output']).read_text(encoding='utf-8'))
@@ -242,7 +213,7 @@ class AnalysisTests(unittest.TestCase):
 
 
 class AnalysisGuiTests(unittest.TestCase):
-    def test_index_to_candidate_range_to_precise_queue(self):
+    def test_candidate_range_to_precise_queue(self):
         from clip_downloader.analysis_candidates import CandidateDialog, candidate_range, matches
         self.assertEqual(candidate_range([{'start': 10, 'end': 15}, {'start': 50, 'end': 60}], 30, 70), (0, 70))
         self.assertTrue(matches('ＧＴＡで遊ぶ', 'gta 遊ぶ'))
@@ -254,11 +225,9 @@ class AnalysisGuiTests(unittest.TestCase):
             try:
                 panel = app.analysis
                 panel.open({'output': str(video)})
-                panel.mode.set('index')
-                panel.update_mode()
                 with patch.object(panel.queue, 'launch_pending'):
                     panel.submit()
-                self.assertEqual(panel.queue.jobs[0].request.model, 'base')
+                self.assertEqual(panel.queue.jobs[0].request.model, 'large-v3')
                 self.assertIsNone(panel.queue.jobs[0].request.start)
                 data = {'kind':'whisper_analysis', 'schema_version':1, 'id':'a'*32,
                         'source_file':str(video), 'source_size':video.stat().st_size,

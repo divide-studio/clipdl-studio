@@ -75,6 +75,7 @@ class DownloadLibrary:
         self.cancel_clip = cancel_clip
         self.preview = None
         self.players = []
+        self.on_open_player = lambda path, record, subtitles, studio: None
         self.root = notebook.winfo_toplevel()
         self.notebook = notebook
         self.directory = directory
@@ -101,7 +102,7 @@ class DownloadLibrary:
         ttk.Entry(actions, textvariable=self.search, width=30).pack(side="left")
         ttk.Button(actions, text="更新", command=self.refresh).pack(side="left", padx=10)
         ttk.Button(actions, text="再生", command=self.play).pack(side="right")
-        ttk.Button(actions, text="範囲クリップ", command=self.preview_clip).pack(side="right", padx=8)
+        ttk.Button(actions, text="下見・範囲クリップ", command=self.preview_clip).pack(side="right", padx=8)
         ttk.Button(actions, text="フォルダを開く", command=self.open_folder).pack(
             side="right", padx=8)
         if analyze:
@@ -123,7 +124,7 @@ class DownloadLibrary:
         self.table.bind("<Button-3>", self.context_menu)
         self.menu = Menu(self.frame, tearoff=False)
         self.menu.add_command(label="再生", command=self.play)
-        self.menu.add_command(label="動画を見ながらクリップ…", command=self.preview_clip)
+        self.menu.add_command(label="下見・動画を見ながらクリップ…", command=self.preview_clip)
         self.menu.add_command(label="ClipDL Studioで開く", command=lambda: self.preview_clip(studio=True))
         self.menu.add_command(label="時刻入力でクリップ…", command=self.clip_dialog)
         if analyze:
@@ -265,6 +266,8 @@ class DownloadLibrary:
             url = self.preview.add(path, self.directory.get(), row, subtitles=subtitles, studio=True)
             record = self.preview.sources.pop(url.rstrip('/').rsplit('/', 1)[1])
             draft = self.preview.load_draft(record['draft_key'])
+            if record.get('initial_topics') and not draft.get('ranges') and not draft.get('clipTopicsLoaded'):
+                draft.update(record['initial_topics'])
             captions = draft.get('captions', record['initial_track'])
             if not captions or not captions.get('rows'):
                 raise ValueError('書き出す字幕がありません。解析結果を確認してください。')
@@ -274,7 +277,9 @@ class DownloadLibrary:
                 pairs = [[parse_time(draft['start']), parse_time(draft['end'])]] if 'start' in draft else [row['range']]
             intervals = tuple((float(a), float(b)) for a, b in pairs)
             request = LocalClipRequest(str(path), self.directory.get(), *intervals[0],
-                                       row.get('title', path.stem), row.get('source_url', ''), intervals, captions)
+                                       draft.get('topicTitle') or row.get('title', path.stem),
+                                       row.get('source_url', ''), intervals, captions,
+                                       tuple(draft.get('topicTitles') or ['']*len(intervals)))
             request.validate()
             self.submit_clip(request)
             (status or self.status).set('保存済み設定で書き出しキューに追加しました。進捗はダウンロード・範囲書き出しで確認できます。')
@@ -294,6 +299,7 @@ class DownloadLibrary:
             self.ensure_preview()
             url = self.preview.add(path, self.directory.get(), record, subtitles=subtitles, studio=studio)
             self.players.append(EmbeddedPlayer(url, studio=studio))
+            self.on_open_player(path, record, subtitles, studio)
             self.status.set("アプリ内プレーヤーで範囲を指定してください。")
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             messagebox.showerror("プレビューを開けません", str(error), parent=self.frame)

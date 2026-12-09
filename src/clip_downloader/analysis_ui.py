@@ -23,8 +23,7 @@ class AnalysisPanel:
         self.queue = DownloadQueue(limit=1, worker_target=analysis_worker)
         self.reset_jobs = set()
         self.source = {}
-        self.auto_index = BooleanVar(value=self.saved.get("auto_index", True))
-        self.auto_indexed = set()
+        self.on_open = lambda record: None
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text="文字起こし・解析")
         self.frame.columnconfigure(0, weight=1)
@@ -34,12 +33,9 @@ class AnalysisPanel:
         self.start = StringVar(value="00:00:00")
         self.end = StringVar(value="00:00:30")
         self.model = StringVar(value=self.saved.get("model", "large-v3"))
-        self.mode = StringVar(value=self.saved.get("mode", "precise"))
-        if self.mode.get() not in ("precise", "index"):
-            self.mode.set("precise")
         self.prepare_playback = BooleanVar(value=self.saved.get("prepare_playback", False))
         self.device = StringVar(value=self.saved.get("device", "auto"))
-        if self.model.get() not in MODELS:
+        if self.model.get() not in MODELS or self.model.get() == "base":
             self.model.set("large-v3")
         if self.device.get() not in ("auto", "cuda", "cpu"):
             self.device.set("auto")
@@ -63,8 +59,6 @@ class AnalysisPanel:
         ttk.Label(times, text="ファイル先頭からの時:分:秒").pack(side="left", padx=8)
         options = ttk.Frame(self.frame)
         options.grid(row=2, column=0, sticky="w", pady=8)
-        ttk.Radiobutton(options, text="通常・高精度", variable=self.mode, value="precise", command=self.update_mode).pack(side="left")
-        ttk.Radiobutton(options, text="索引用（base・全編）", variable=self.mode, value="index", command=self.update_mode).pack(side="left", padx=8)
         for label, var, values in (("Whisper", self.model, MODELS),
                                    ("実行先", self.device, ("auto", "cuda", "cpu"))):
             ttk.Label(options, text=label).pack(side="left", padx=(0, 8))
@@ -87,8 +81,6 @@ class AnalysisPanel:
                                                 self.saved.get("corrections", DEFAULT_CORRECTIONS).items()))
         playback_options = ttk.Frame(self.frame)
         playback_options.grid(row=4, column=0, sticky="ew", pady=8)
-        ttk.Checkbutton(playback_options, text="DL完了後に自動で索引字幕を作成（再生と並行）",
-                        variable=self.auto_index, command=self.save_auto_index).pack(anchor="w")
         ttk.Checkbutton(playback_options, text="Studio用AAC動画も作成する（元動画に近い追加容量が必要／再生に問題がある場合のみ）",
                         variable=self.prepare_playback).pack(anchor="w")
         actions = ttk.Frame(self.frame)
@@ -118,37 +110,7 @@ class AnalysisPanel:
         self.table.pack(fill="both", expand=True)
         self.table.bind("<Double-Button-1>", lambda _: self.open_result())
         ttk.Label(self.frame, textvariable=self.status, wraplength=850).grid(row=7, column=0, sticky="w", pady=8)
-        self.update_mode()
-
-    def save_auto_index(self):
-        previous = self.saved.get("auto_index", True)
-        if not self.persist_configuration(dict(self.saved, auto_index=self.auto_index.get())):
-            self.auto_index.set(previous)
-            self.status.set("自動索引の設定を保存できませんでした。")
-
-    def enqueue_download_index(self, record):
-        """Queue new downloads without changing the selected tab or manual form."""
-        if not self.auto_index.get():
-            return False
-        path = Path(record["output"]).resolve()
-        stat = path.stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
-        if key in self.auto_indexed:
-            return False
-        if any(Path(job.request.url).resolve() == path and job.request.mode == "index"
-               and job.state in ("pending", "running", "done") for job in self.queue.jobs):
-            return False
-        request = AnalysisRequest(str(path), model="base", device=self.saved.get("device", "auto"),
-                                  hotwords=tuple(self.saved.get("hotwords", [])),
-                                  corrections=dict(self.saved.get("corrections", DEFAULT_CORRECTIONS)),
-                                  source=dict(record), mode="index", prepare_playback=False)
-        job = self.queue.add(request)
-        self.auto_indexed.add(key)
-        self.table.insert("", "end", iid=job.id)
-        self.refresh(job)
-        self.status.set("DL済み動画の索引をバックグラウンドで作成します。元動画は再生できます。")
-        # The regular poll starts one worker at a time, after this DL callback returns.
-        return True
+        self.update_range()
 
     def play_source(self):
         selected = set(self.table.selection())
@@ -187,6 +149,7 @@ class AnalysisPanel:
         self.partial.set(False)
         self.update_range()
         self.notebook.select(self.frame)
+        self.on_open(record)
 
     def browse(self):
         path = filedialog.askopenfilename(parent=self.frame, filetypes=[("MP4", "*.mp4")])
@@ -194,20 +157,8 @@ class AnalysisPanel:
             self.open({"output": path})
 
     def update_range(self):
-        if self.mode.get() == "index":
-            self.partial.set(False)
-        self.partial_button.configure(state="disabled" if self.mode.get() == "index" else "normal")
         for entry in self.time_entries:
             entry.configure(state="normal" if self.partial.get() else "disabled")
-
-    def update_mode(self):
-        indexing = self.mode.get() == 'index'
-        if indexing:
-            self.model.set('base')
-            self.partial.set(False)
-            self.status.set('索引用：全編をbaseモデルで文字起こしします。完了後「字幕から候補を探す」で区間を選べます。')
-        self.model_picker.configure(state='disabled' if indexing else 'readonly')
-        self.update_range()
 
     def open_candidates(self, row=None):
         from clip_downloader.analysis_candidates import CandidateDialog
@@ -231,10 +182,9 @@ class AnalysisPanel:
         if (stat.st_size, stat.st_mtime_ns) != (data['source_size'], data['source_mtime_ns']):
             raise ValueError('元動画が変更されています。再解析前にファイルを確認してください。')
         self.open(dict(data.get('source_metadata', {}), output=str(source)))
-        self.source['index_analysis_id'] = data['id']
-        self.mode.set('precise')
+        self.source['parent_analysis_id'] = data['id']
         self.model.set('large-v3')
-        self.update_mode()
+        self.update_range()
         self.partial.set(True)
         self.start.set(str(round(start, 1)))
         self.end.set(str(round(end, 1)))
@@ -244,9 +194,8 @@ class AnalysisPanel:
     def read_configuration(self):
         if self.model.get() not in MODELS or self.device.get() not in ("auto", "cuda", "cpu"):
             raise ValueError("モデル・実行先を選び直してください。")
-        return {"model": "base" if self.mode.get() == "index" else self.model.get(), "device": self.device.get(),
-                "mode": self.mode.get(), "prepare_playback": self.prepare_playback.get(),
-                "auto_index": self.auto_index.get(),
+        return {"model": self.model.get(), "device": self.device.get(),
+                "mode": "precise", "prepare_playback": self.prepare_playback.get(),
                 "hotwords": list(dict.fromkeys(s.strip() for s in
                                  self.hotwords.get("1.0", "end").splitlines() if s.strip())),
                 "corrections": parse_corrections(self.corrections.get("1.0", "end"))}
@@ -274,8 +223,8 @@ class AnalysisPanel:
         try:
             configuration = self.read_configuration()
             request = AnalysisRequest(
-                self.path.get(), parse_time(self.start.get()) if self.partial.get() and self.mode.get() != "index" else None,
-                parse_time(self.end.get()) if self.partial.get() and self.mode.get() != "index" else None,
+                self.path.get(), parse_time(self.start.get()) if self.partial.get() else None,
+                parse_time(self.end.get()) if self.partial.get() else None,
                 configuration["model"], configuration["device"],
                 tuple(configuration["hotwords"]), dict(configuration["corrections"]), dict(self.source),
                 mode=configuration["mode"], prepare_playback=configuration["prepare_playback"])
@@ -297,8 +246,6 @@ class AnalysisPanel:
     def refresh(self, job):
         request = job.request
         interval = "全編" if request.start is None else f"{request.start:g}〜{request.end:g}"
-        if request.mode == "index":
-            interval = "索引・" + interval
         result = (job.terminal or {}).get("result", {}) if job.state == "done" else {}
         elapsed = result.get("elapsed_seconds")
         elapsed_text = "—"

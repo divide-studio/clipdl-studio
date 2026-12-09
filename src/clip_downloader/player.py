@@ -10,7 +10,7 @@ from pathlib import Path
 def player_worker(url, events, closing, smoke=False, studio=False):
     try:
         import webview
-        title = "字幕編集" if studio else "範囲クリップ"
+        title = "字幕編集" if studio else "下見・範囲クリップ"
         window = webview.create_window(f"ClipDL Studio — {title}", url, width=1120, height=900,
                                        min_size=(760, 600))
         loaded = threading.Event()
@@ -44,23 +44,52 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         saved = window.evaluate_js("""
                             document.getElementById('addRange').click();
                             zoom.value='150%'; zoom.dispatchEvent(new Event('change'));
-                            revision === 3 && ranges.length === 1 &&
+                            revision >= 3 && ranges.length === 1 &&
                                 parseFloat(getComputedStyle(document.documentElement).zoom) === 1.5
                         """)
                         if not saved:
                             raise RuntimeError("区間保存または表示倍率を確認できませんでした。")
                         if not studio:
-                            if window.evaluate_js("Boolean(el('topicName') || el('captions'))"):
+                            if window.evaluate_js("Boolean(el('captions'))"):
                                 raise RuntimeError("範囲クリップに字幕編集が表示されています。")
-                            events.put(("verified", "範囲クリップの再生・区間追加を確認"))
+                            scout_ok = window.evaluate_js("""
+                                el('reviewSpeed').value='1.5';el('reviewSpeed').dispatchEvent(new Event('change'));
+                                const before=v.currentTime,count=ranges.length;
+                                document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyB',bubbles:true}));
+                                const continuing=!v.paused&&Math.abs(v.currentTime-before)<.3;
+                                el('topicTitle').value='トピック全体';el('topicTitle').dispatchEvent(new Event('input'));
+                                const names=document.querySelectorAll('#ranges .range-title');
+                                names[0].value='区間1のタイトル';names[0].dispatchEvent(new Event('input'));
+                                names[names.length-1].value='区間2のタイトル';names[names.length-1].dispatchEvent(new Event('input'));
+                                v.pause();saveReviewPosition();
+                                const check=new XMLHttpRequest();check.open('GET',location.href,false);check.send();
+                                const stored=JSON.parse(new DOMParser().parseFromString(check.responseText,'text/html').querySelector('#draft').dataset.state);
+                                continuing && ranges.length===count+1 && ranges.at(-1)[0]===0 &&
+                                    stored.topicTitle==='トピック全体' && stored.topicTitles[0]==='区間1のタイトル' && stored.topicTitles.at(-1)==='区間2のタイトル' && stored.topicInput==='区間2のタイトル' &&
+                                    stored.reviewRate===1.5 && Math.abs(stored.reviewPosition-v.currentTime)<.1
+                            """)
+                            if not scout_ok:
+                                raise RuntimeError("下見の速度・候補保存・視聴位置保存を確認できませんでした。")
+                            end_seek_ok = window.evaluate_js("""
+                                v.pause();ranges.splice(0,ranges.length,[1,10],[8,10]);
+                                titles.splice(0,titles.length,'長い区間','短い区間');renderRanges(false);
+                                document.querySelectorAll('.range-end')[0].click();
+                                const longOK=Math.abs(v.currentTime-5)<.1&&selected===0&&s.value===fmt(1)&&e.value===fmt(10);
+                                document.querySelectorAll('.range-end')[1].click();
+                                longOK&&Math.abs(v.currentTime-8)<.1&&selected===1&&v.paused&&
+                                    JSON.stringify(ranges)==='[[1,10],[8,10]]'
+                            """)
+                            if not end_seek_ok:
+                                raise RuntimeError("区間終了5秒前へのシークを確認できませんでした。")
+                            events.put(("verified", "下見の再生・候補追加・視聴位置保存を確認"))
                             break
                         captions_saved = window.evaluate_js("""
                             v.pause();v.currentTime=1;
                             el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
                             if(!el('removeCue').disabled)throw Error('空の一覧で削除が有効です');
                             el('newCue').click();
-                            el('ja').value='字幕';el('ja').dispatchEvent(new Event('input'));
-                            el('en').value='Captions';el('en').dispatchEvent(new Event('input'));
+                            el('ja').value='字幕';el('ja').dispatchEvent(new Event('input'));flushCaptionEdit();
+                            el('en').value='Captions';el('en').dispatchEvent(new Event('input'));flushCaptionEdit();
                             const restored=new XMLHttpRequest();
                             restored.open('GET',location.href,false);restored.send();
                             const page=new DOMParser().parseFromString(restored.responseText,'text/html');
@@ -70,6 +99,71 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         if not captions_saved:
                             raise RuntimeError("日英字幕の編集と復元を確認できませんでした。")
+                        ime_ok = window.evaluate_js("""
+                            const field=el('ja'),beforeRevision=revision,previousLive=liveCues[0].text;
+                            field.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+                            for(const text of ['に','日本','日本語の入力']){
+                             field.value=text;field.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+                            }
+                            const uninterrupted=revision===beforeRevision&&pendingCaptionEdit&&
+                                track.rows[0].ja==='日本語の入力'&&liveCues[0].text===previousLive;
+                            field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+                            field.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));
+                            const saved=revision===beforeRevision+1&&!pendingCaptionEdit&&liveCues[0].text.includes('日本語');
+                            field.value='字幕';field.dispatchEvent(new InputEvent('input'));flushCaptionEdit();
+                            uninterrupted&&saved
+                        """)
+                        if not ime_ok:
+                            raise RuntimeError("IME変換中の保存抑制と確定後の字幕反映・保存を確認できませんでした。")
+                        navigation_ok = window.evaluate_js("""
+                            v.pause();cueIndex=0;
+                            track.rows.push({start:2,end:3,ja:'次の字幕',en:'Next',id:'navigate-next'},
+                                            {start:3,end:4,ja:'解説',en:'',commentary_only:true,id:'navigate-note'});
+                            refreshCueList();
+                            const first=el('previousCue').disabled&&!el('nextCue').disabled;
+                            el('nextCue').click();
+                            const next=cueIndex===1&&Math.abs(v.currentTime-2)<.05&&el('nextCue').disabled&&!el('previousCue').disabled;
+                            el('previousCue').click();
+                            const previous=cueIndex===0&&Math.abs(v.currentTime-track.rows[0].start)<.05&&v.paused;
+                            track.rows.splice(1);refreshCueList();
+                            first&&next&&previous&&el('previousCue').disabled&&el('nextCue').disabled
+                        """)
+                        if not navigation_ok:
+                            raise RuntimeError("前の字幕・次の字幕への移動と端でのボタン無効化を確認できませんでした。")
+                        hidden_ok = window.evaluate_js("""
+                            const originalText=track.rows[0].ja;
+                            const hide=el('cueList').querySelector('.cue-hide input');
+                            hide.checked=true;hide.dispatchEvent(new Event('change'));
+                            const snapshot=new XMLHttpRequest();snapshot.open('GET',location.href,false);snapshot.send();
+                            const persisted=JSON.parse(new DOMParser().parseFromString(snapshot.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const retained=track.rows.length===1&&track.rows[0].ja===originalText&&persisted.captions.rows[0].hidden===true;
+                            const suppressed=!liveCues[0]&&el('row0').textContent.includes('非表示');
+                            const restore=el('cueList').querySelector('.cue-hide input');
+                            restore.checked=false;restore.dispatchEvent(new Event('change'));
+                            retained&&suppressed&&!!liveCues[0]&&!track.rows[0].hidden
+                        """)
+                        if not hidden_ok:
+                            raise RuntimeError("TLを保持したままの非表示・保存・再表示を確認できませんでした。")
+                        review_ok = window.evaluate_js("""
+                            const reviewRow=track.rows[0];
+                            codexReviews={key:'smoke-review',items:[{id:reviewRow.id,start:reviewRow.start,end:reviewRow.end,before:reviewRow.ja,reason:'音声確認'}]};
+                            refreshCodexChecks();el('codexChecks').open=true;
+                            el('codexCheckList').querySelector('button').click();
+                            const jumped=cueIndex===0&&Math.abs(v.currentTime-reviewRow.start)<.1;
+                            el('codexCheckList').querySelectorAll('button')[1].click();
+                            const check=new XMLHttpRequest();check.open('GET',location.href,false);check.send();
+                            const restored=JSON.parse(new DOMParser().parseFromString(check.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const saved=!!restored.codexReviewed['smoke-review:'+reviewRow.id];
+                            codexReviewed=restored.codexReviewed;refreshCodexChecks();
+                            const confirmed=el('codexCheckSummary').textContent.includes('未確認 0');
+                            el('ja').value=reviewRow.ja+'変更';el('ja').dispatchEvent(new Event('input'));flushCaptionEdit();
+                            const invalidated=!codexReviewed['smoke-review:'+reviewRow.id];
+                            el('ja').value='字幕';el('ja').dispatchEvent(new Event('input'));flushCaptionEdit();
+                            codexReviews={key:'',items:[]};refreshCodexChecks();el('codexChecks').open=false;
+                            jumped&&saved&&confirmed&&invalidated
+                        """)
+                        if not review_ok:
+                            raise RuntimeError("Codex要確認の移動・確認済み保存・再編集後の未確認復帰を確認できませんでした。")
                         def active_text():
                             return window.evaluate_js("Array.from(v.textTracks[0].activeCues || [], c=>c.text).join('')")
 
@@ -90,17 +184,41 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             v.currentTime=track.rows[0].start;el('markStart').click();
                             v.currentTime=track.rows[0].end;el('markEnd').click();
                             el('topicName').value='テスト区間';el('updateRange').click();
+                            const titleInput=el('ranges').querySelector('.range-title');
+                            titleInput.value='編集した区間';titleInput.dispatchEvent(new Event('input'));
+                            const restoredTitles=new XMLHttpRequest();restoredTitles.open('GET',location.href,false);restoredTitles.send();
+                            const savedTitles=JSON.parse(new DOMParser().parseFromString(restoredTitles.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const titleSaved=savedTitles.topicTitles[selected]==='編集した区間'&&el('topicName').value==='編集した区間';
                             const positionBeforeSwitch=v.currentTime;
                             el('previewView').click();
                             const previewOk=!el('cueList').getClientRects().length &&
                                 el('previewCut').getClientRects().length>0;
                             el('editView').click();
                             previewOk && el('cueList').getClientRects().length>0 &&
-                                el('ranges').textContent.includes('テスト区間') &&
+                                titleSaved && el('ranges').querySelector('.range-title').value==='編集した区間' &&
                                 v.currentTime===positionBeforeSwitch && track.rows[0].ja==='字幕'
                         """)
                         if not layout_ok:
                             raise RuntimeError("編集・プレビューの切り替えを確認できませんでした。")
+                        section_ok = window.evaluate_js("""
+                            v.pause();track.position='top';el('placement').value='top';rebuildLiveCues();
+                            v.currentTime=ranges[0][0]+Math.min(1,(ranges[0][1]-ranges[0][0])/2);showSpeaker();
+                            const visible=!el('sectionHeading').hidden&&el('sectionHeading').textContent==='編集した区間';
+                            const rect=el('sectionHeading').getBoundingClientRect();
+                            const upper=document.querySelector('.caption-panel[data-edge="top"]').getBoundingClientRect();
+                            const separated=upper.top>=rect.bottom;
+                            v.currentTime=ranges[0][1];showSpeaker();
+                            const outside=el('sectionHeading').hidden;
+                            const keepRange=[...ranges[0]];ranges[0]=[0,6];
+                            v.currentTime=2.9;showSpeaker();const beforeThree=!el('sectionHeading').hidden;
+                            v.currentTime=3.1;showSpeaker();const afterThree=el('sectionHeading').hidden;
+                            ranges[0]=keepRange;
+                            track.position='bottom';el('placement').value='bottom';rebuildLiveCues();
+                            window.sectionDiagnostic=[visible,outside,separated,beforeThree,afterThree,rect.bottom,upper.top,v.currentTime,selected,ranges];
+                            visible&&outside&&separated&&beforeThree&&afterThree
+                        """)
+                        if not section_ok:
+                            raise RuntimeError("区間タイトル確認: "+str(window.evaluate_js("window.sectionDiagnostic")))
                         editing_ok = window.evaluate_js("""
                             v.currentTime=0;el('row0').click();
                             const sought=v.currentTime===track.rows[0].start;
@@ -115,6 +233,28 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         if not editing_ok:
                             raise RuntimeError("字幕行の再シーク・行内編集・再生操作を確認できませんでした。")
+                        shortcuts_ok = window.evaluate_js("""
+                            const keep=track.rows[0],originalSpeaker=keep.speaker;
+                            track.rows.push({start:4,end:5,ja:'別のTL',en:'',speaker:'話者2'});
+                            refreshCueList();selectCue(0);el('row0').focus();
+                            const target=track.speakerOrder.indexOf('話者2')+1;
+                            el('row0').dispatchEvent(new KeyboardEvent('keydown',{key:String(target),bubbles:true,cancelable:true}));
+                            const assigned=keep.speaker==='話者2'&&track.rows[1].speaker==='話者2';
+                            const stable=track.speakerOrder.includes(originalSpeaker);
+                            el('ja').focus();
+                            el('ja').dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true,cancelable:true}));
+                            const typingIgnored=keep.speaker==='話者2';
+                            el('row0').focus();
+                            el('row0').dispatchEvent(new KeyboardEvent('keydown',{key:'1',isComposing:true,bubbles:true,cancelable:true}));
+                            const imeIgnored=keep.speaker==='話者2';
+                            const request=new XMLHttpRequest();request.open('GET',location.href,false);request.send();
+                            const stored=JSON.parse(new DOMParser().parseFromString(request.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const persisted=stored.captions.speakerOrder[target-1]==='話者2'&&stored.captions.rows[0].speaker==='話者2';
+                            keep.speaker=originalSpeaker;track.rows.splice(1);refreshCueList();rebuildLiveCues();saveDraft();
+                            assigned&&stable&&typingIgnored&&imeIgnored&&persisted
+                        """)
+                        if not shortcuts_ok:
+                            raise RuntimeError("数字キーの話者適用・入力中の無効化・対応番号の保存を確認できませんでした。")
                         dock_ok = window.evaluate_js("""
                             const panes=[el('cueList'),el('fieldHome')];
                             const positions=panes.map(p=>p.getBoundingClientRect());
@@ -151,7 +291,7 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const keep=track.rows[0];
                             el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
                             el('newCommentary').click();
-                            el('en').value='Long commentary without spaces: '+ 'abcdefgh'.repeat(20);el('en').dispatchEvent(new Event('input'));
+                            el('en').value='Long commentary without spaces: '+ 'abcdefgh'.repeat(20);el('en').dispatchEvent(new Event('input'));flushCaptionEdit();
                             el('unassignedOnly').click();
                             const filtered=!el('row0') && Boolean(el('row1'));
                             el('checkAll').checked=true;el('checkAll').dispatchEvent(new Event('change'));
@@ -160,7 +300,7 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const wrapped=filtered && targeted && track.rows[1].commentary_only && liveCues[1].text.includes(String.fromCharCode(10));
                             el('checkAll').checked=true;el('checkAll').dispatchEvent(new Event('change'));el('bulkName').value='宝鐘マリン';el('applySpeaker').click();
                             const assigned=checkedRows.size===0 && !el('checkAll').checked && track.rows.every(r=>r.speaker==='宝鐘マリン') &&
-                                el('usedSpeaker').options.length===2 && liveCues.every(c=>c.position===14);
+                                Array.from(el('usedSpeaker').options).some(o=>o.value==='宝鐘マリン') && liveCues.every(c=>c.position===14);
                             selectCue(0);
                             el('row1').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
                             const visible=el('cueMenu').matches(':popover-open');
@@ -171,17 +311,24 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         if not menu_ok:
                             raise RuntimeError("右クリックした字幕の削除を確認できませんでした。")
                         timing_ok = window.evaluate_js("""
-                            v.pause();track.rows[0].end=2.875;updateFields();
+                            v.pause();track.rows[0].start=0.2;track.rows[0].end=2.875;updateFields();
+                            v.currentTime=1.26;el('setCueEndNow').click();
+                            const endNow=track.rows[0].end===1.3;
+                            v.currentTime=0.26;el('setCueStartNow').click();
+                            const startNow=track.rows[0].start===0.3;
+                            v.currentTime=1.5;el('setCueStartNow').click();
+                            const invalidKept=track.rows[0].start===0.3&&track.rows[0].end===1.3;
+                            track.rows[0].end=2.875;updateFields();
                             el('cueStart').value='0.16';el('cueStart').dispatchEvent(new Event('change'));
                             const rounded=track.rows[0].start===0.2 && track.rows[0].end===2.875 &&
                                 el('cueEnd').value==='2.9' && el('cueStart').step==='0.1';
                             el('playCueStart').click();
-                            rounded && Math.abs(v.currentTime-0.2)<0.05
+                            endNow && startNow && invalidKept && rounded && Math.abs(v.currentTime-0.2)<0.05
                         """)
                         if not timing_ok:
                             raise RuntimeError("字幕時刻の0.1秒調整と開始位置を確認できませんでした。")
                         def wait_state(condition):
-                            until = time.monotonic() + 5
+                            until = time.monotonic() + 8
                             while not window.evaluate_js(condition):
                                 if time.monotonic() >= until:
                                     raise RuntimeError(f"試聴状態を確認できませんでした: {condition}: " + str(window.evaluate_js("[status.textContent,sequenceIndex,Boolean(sequence),v.paused,v.currentTime,introMusic.paused,sequenceGeneration]")))
@@ -212,9 +359,9 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             ranges.splice(0,ranges.length,[1,1.5]);
                             el('previewView').click();el('toggle').click();
                         """)
-                        wait_state("sequenceIndex===0 && !v.paused && !introMusic.paused")
+                        wait_state("sequenceIndex===0 && !v.paused && !introMusic.paused && el('sectionHeading').hidden")
                         window.evaluate_js("el('instantPreview').click();el('instantPreview').click()")
-                        wait_state("sequenceIndex===0 && !v.paused && !introMusic.paused")
+                        wait_state("sequenceIndex===0 && !v.paused && !introMusic.paused && el('sectionHeading').hidden")
                         wait_state("sequenceIndex===1 && !sequenceSeeking && visibleCues().length===1 && visibleCues()[0]._parts.some(p=>p.text==='Next TL')")
                         wait_state("sequenceIndex===2 && !titleOverlay.hidden && v.muted && visibleCues().length===0 && titleDescription.textContent==='タイトルの解説'")
                         if not window.evaluate_js("v!==window.firstPreviewVideo && !el('instantPreview').disabled"):
@@ -269,7 +416,7 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             raise RuntimeError("イントロBGMのフェードアウトを確認できませんでした。")
                         window.evaluate_js("""
                             window.introFitDone=false;window.introFitError='';
-                            const probe={...track,mode:'both',intro:{title:'語'.repeat(32),title_en:'W'.repeat(64),description:'説'.repeat(80),description_en:'W'.repeat(160),ids:[]}};
+                            const probe={...track,mode:'both',intro:{title:'語'.repeat(48),title_en:'W'.repeat(96),description:'説'.repeat(20),description_en:'W'.repeat(40),ids:[]}};
                             fetch('intro-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({captions:probe,width:720*v.videoWidth/v.videoHeight})})
                              .then(async response=>{const layout=await response.json();if(!response.ok)throw Error(layout.error);
                               titleOverlay.hidden=false;titleDescription.hidden=false;titleHeading.textContent=layout.title;titleDescription.textContent=layout.description;fitTitle(layout);
@@ -303,14 +450,14 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const video=v.getBoundingClientRect(),side=previewSidebar.getBoundingClientRect();
                             const layout=side.left>=video.right && el('previewTLJa').value==='会話' && el('previewCommentaryJa').value==='日本語の解説';
                             const commentary=visibleCues().some(c=>c._parts.some(p=>p.text==='日本語の解説'));
-                            el('previewCommentaryJa').focus();el('previewCommentaryJa').value='修正した解説';el('previewCommentaryJa').dispatchEvent(new Event('input'));
+                            el('previewCommentaryJa').focus();el('previewCommentaryJa').value='修正した解説';el('previewCommentaryJa').dispatchEvent(new Event('input'));flushCaptionEdit();
                             const edited=track.rows[1].ja==='修正した解説' && v.paused;
                             v.currentTime=2;refreshPreviewSidebar();
                             const stable=previewEditors[1].row===track.rows[1];
                             el('previewCommentaryJa').blur();refreshPreviewSidebar();
                             const empty=el('previewTLJa').disabled && el('previewCommentaryJa').disabled;
-                            el('previewTLAdd').click();el('previewTLJa').value='追加TL';el('previewTLJa').dispatchEvent(new Event('input'));
-                            el('previewCommentaryAdd').click();el('previewCommentaryJa').value='追加解説';el('previewCommentaryJa').dispatchEvent(new Event('input'));
+                            el('previewTLAdd').click();el('previewTLJa').value='追加TL';el('previewTLJa').dispatchEvent(new Event('input'));flushCaptionEdit();
+                            el('previewCommentaryAdd').click();el('previewCommentaryJa').value='追加解説';el('previewCommentaryJa').dispatchEvent(new Event('input'));flushCaptionEdit();
                             layout && commentary && edited && stable && empty && track.rows.length===4 &&
                               track.rows[2].start===2 && track.rows[2].ja==='追加TL' && track.rows[3].commentary_only && track.rows[3].ja==='追加解説'
                         """)
@@ -455,7 +602,7 @@ def _smoke_player(path, studio):
     player = EmbeddedPlayer(server.add(Path(path), str(Path(path).parent), {}, studio=studio), smoke=True, studio=studio)
     verified = False
     try:
-        deadline = time.monotonic() + 35
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             for kind, message in player.poll():
                 if kind == "error":

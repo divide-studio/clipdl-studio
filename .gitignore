@@ -31,3 +31,5 @@ youtube-publish-token.dat
 releases/
 thumbnail-references/
 *.upload-session.dat
+
+operation-history.db*

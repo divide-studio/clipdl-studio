@@ -54,7 +54,7 @@ class CandidateDialog:
         entry.bind('<Return>', lambda _: self.search())
         ttk.Button(bar, text='検索', command=self.search).pack(side='left')
         ttk.Button(bar, text='全字幕', command=self.clear).pack(side='left', padx=6)
-        ttk.Label(self.window, text='索引の認識は粗いため、見つからない語は別の表記でも検索してください。精密解析はlarge-v3で別の結果として保存します。', wraplength=1000).grid(row=1, column=0, sticky='w', padx=10)
+        ttk.Label(self.window, text='字幕を検索して再解析する区間を選択できます。高精度解析はlarge-v3で別の結果として保存します。', wraplength=1000).grid(row=1, column=0, sticky='w', padx=10)
         holder = ttk.Frame(self.window, padding=10)
         holder.grid(row=2, column=0, sticky='nsew')
         self.table = ttk.Treeview(holder, columns=('start', 'end', 'text'), show='headings', selectmode='extended')

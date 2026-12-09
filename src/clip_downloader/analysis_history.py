@@ -45,7 +45,8 @@ def review_summary(path):
             checks = sum(item.get('status') == 'check' for item in items)
             text = report.with_suffix('.txt')
             return {'review_status': f'チェック済み・要確認{checks}件' if checks else 'チェック済み',
-                    'review_report': str(text if text.is_file() else report)}
+                    'review_report': str(text if text.is_file() else report),
+                    'review_metrics': data.get('metrics')}
         except (OSError, ValueError, TypeError):
             continue
     return {'review_status': '未チェック', 'review_report': None}
@@ -157,8 +158,12 @@ def bridge_command(path, studio, script):
             '--analysis', wsl_path(path)]
 
 
-def review_in_codex(path, studio, progress):
+def review_in_codex(path, studio, progress, *, model='gpt-6.1-sol', reasoning_effort='medium'):
     command = bridge_command(path, studio, 'review-downloader-analysis.py')
+    from clip_downloader.codex_settings import review_options
+    options = review_options(model, reasoning_effort)
+    command[3] = wsl_path(Path(__file__).with_name('codex_review_bridge.py'))
+    command.extend(['--model', options['model'], '--reasoning-effort', options['reasoning_effort']])
     result = None
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding='utf-8', errors='replace',
@@ -201,6 +206,34 @@ def open_in_studio(path, studio=STUDIO):
     return data['url']
 
 
+
+def metric_values(metrics):
+    metrics = metrics if isinstance(metrics, dict) else {}
+    tokens = metrics.get('tokens')
+    if (isinstance(tokens, dict) and all(type(tokens.get(k)) is int and tokens[k] >= 0
+                                        for k in ('input_tokens', 'output_tokens'))):
+        token_text = f"{tokens['input_tokens'] + tokens['output_tokens']:,}"
+    else:
+        token_text = '未取得'
+    quota = metrics.get('quota_change')
+    parts = []
+    if isinstance(quota, dict):
+        for key, label in (('primary', '短期'), ('secondary', '長期')):
+            window = quota.get(key)
+            if isinstance(window, dict):
+                value = window.get('percentage_points')
+                if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100:
+                    minutes = window.get('window_minutes')
+                    if type(minutes) in (int, float) and minutes > 0:
+                        label = (f'{minutes / 1440:g}日枠' if minutes >= 1440
+                                 else f'{minutes / 60:g}時間枠')
+                    parts.append(f'{label} +{value:g}%')
+    elapsed = metrics.get('elapsed_seconds')
+    duration = (f'{elapsed:.1f}秒' if type(elapsed) in (int, float)
+                and math.isfinite(elapsed) and elapsed >= 0 else '未取得')
+    return token_text, ' / '.join(parts) or '未取得', duration
+
+
 def display_values(row):
     elapsed = row.get('elapsed_seconds')
     if isinstance(elapsed, (int, float)) and 0 <= elapsed < 1e12:
@@ -214,7 +247,7 @@ def display_values(row):
         created = '不明'
     start, end = row['range']
     return (row.get('title') or Path(row['source_file']).name, f'{start:g}〜{end:g}', row['count'], elapsed,
-            created, 'Studioで開く', row.get('review_status', '未チェック'))
+            created, 'Studioで開く', row.get('review_status', '未チェック'), *metric_values(row.get('review_metrics')))
 
 
 class AnalysisHistory:
@@ -251,6 +284,7 @@ class AnalysisHistory:
         self.open_button = ttk.Button(actions, text='Studioで開く', command=self.open_selected)
         self.open_button.pack(side='left')
         self.reviewing = False
+        self.review_options = dict
         self.review_report = None
         self.review_button = ttk.Button(review_actions, text='Codexで日本語チェック・修正', command=self.review_selected)
         self.review_button.pack(side='left', padx=8)
@@ -259,12 +293,15 @@ class AnalysisHistory:
         ttk.Button(actions, text='結果フォルダ', command=self.open_folder).pack(side='right')
         holder = ttk.Frame(self.frame)
         holder.grid(row=2, column=0, sticky='nsew')
-        self.table = ttk.Treeview(holder, columns=('title', 'range', 'count', 'elapsed', 'date', 'open', 'review'),
-                                  displaycolumns=('title', 'review', 'range', 'count', 'elapsed', 'date', 'open'),
+        self.table = ttk.Treeview(holder, columns=('title', 'range', 'count', 'elapsed', 'date', 'open', 'review', 'tokens', 'quota', 'review_time'),
+                                  displaycolumns=('title', 'review', 'range', 'count', 'elapsed', 'date', 'open', 'tokens', 'quota', 'review_time'),
                                   show='headings', selectmode='browse')
         for key, name, width in (('title', '動画', 270), ('range', '範囲（秒）', 110),
                                  ('count', '字幕数', 65), ('elapsed', '解析時間', 85),
-                                 ('date', '完了日時', 170), ('open', '操作', 100), ('review', 'Codexチェック', 170)):
+                                 ('date', '完了日時', 170), ('open', '操作', 100), ('review', 'Codexチェック', 170),
+                                 ('tokens', 'チェックトークン数', 145),
+                                 ('quota', '消費％（参考）', 170),
+                                 ('review_time', 'チェック時間', 110)):
             self.table.heading(key, text=name)
             self.table.column(key, width=width, minwidth=70)
         horizontal = ttk.Scrollbar(holder, orient='horizontal', command=self.table.xview)
@@ -443,6 +480,7 @@ class AnalysisHistory:
         row = row or self.selected()
         if not row or self.opening or self.reviewing:
             return
+        options = self.review_options()
         self.action_status = status
         self.reviewing = True
         self.open_button.configure(state='disabled')
@@ -453,7 +491,7 @@ class AnalysisHistory:
         def work():
             try:
                 result = review_in_codex(row['path'], studio,
-                                        lambda text: self.events.put(('review_progress', text)))
+                                        lambda text: self.events.put(('review_progress', text)), **options)
                 self.events.put(('review_done', row['path'], result, None))
             except (OSError, ValueError, RuntimeError) as error:
                 self.events.put(('review_done', row['path'], None, str(error)))
@@ -493,13 +531,15 @@ class AnalysisHistory:
                 else:
                     for iid, row in self.rows.items():
                         if row['path'] == reviewed_path:
-                            row.update(review_report=result['report'], review_status=(
+                            row.update(review_metrics=result.get('metrics'), review_report=result['report'], review_status=(
                                 f"チェック済み・要確認{result['checks']}件" if result['checks'] else 'チェック済み'))
                             self.table.item(iid, values=display_values(row))
                     # Discard any scan started before this review completed.
                     self.revision += 1
                     self.sync_review_report()
-                    self.action_message(f"日本語チェック完了：修正 {result['fixed']}件・要確認 {result['checks']}件。"
+                    tokens, quota, duration = metric_values(result.get('metrics'))
+                    self.action_message(f"トークン数 {tokens}・消費 {quota}（他の同時実行を含む参考値）・処理時間 {duration}。"
+                                        f"日本語チェック完了：修正 {result['fixed']}件・要確認 {result['checks']}件。"
                                     '「修正結果」で確認できます。Studioを開いている場合は再読み込みしてください。')
                 self.action_status = None
             elif event[0] == 'scan':

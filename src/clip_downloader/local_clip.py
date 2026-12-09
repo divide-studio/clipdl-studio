@@ -26,6 +26,7 @@ class LocalClipRequest:
     ranges: tuple[tuple[float, float], ...] = ()
 
     captions: dict | None = None
+    range_titles: tuple[str, ...] = ()
 
     @property
     def intervals(self):
@@ -33,6 +34,9 @@ class LocalClipRequest:
 
     def validate(self):
         caption_track(self.captions)
+        if self.range_titles and (len(self.range_titles) != len(self.intervals)
+                                  or any(not isinstance(t, str) or len(t) > 100 for t in self.range_titles)):
+            raise ValueError("区間タイトルは各区間に対応する100文字以内の文字列を指定してください。")
         source = Path(self.url)
         if not source.is_absolute() or not source.is_file() or source.suffix.lower() != ".mp4":
             raise ValueError("切り出し元のMP4が見つかりません。")
@@ -168,6 +172,13 @@ def run_local_clip(request, emit, cancel=None):
                                 'titleLayout': title_plan,
                                 'rows': [{'start': start, 'end': end, 'ja': title, 'en': ''}]}
 
+                if index >= len(opening) and request.range_titles:
+                    heading = request.range_titles[index-len(opening)].strip()
+                    captions = dict(captions or {'mode': 'off', 'position': 'bottom', 'size': 44, 'rows': []},
+                                    sectionTitle=heading)
+                elif captions:
+                    captions = dict(captions, sectionTitle='')
+
                 subs = write_ass(Path(work) / 'captions.ass', captions, start, end,
                                  caption_width, centered=title_card)
                 overlay = icon_filter(Path(work), captions, start, end, caption_width)
@@ -246,6 +257,8 @@ def run_local_clip(request, emit, cancel=None):
                   "requested_ranges": [list(pair) for pair in intervals], "output": str(output),
                   "output_size": output.stat().st_size,
                   "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if request.range_titles:
+            result["range_titles"] = list(request.range_titles)
         if request.captions:
             result["captions"] = request.captions
             result["render_style"] = {"english_outline": 1.5, "body_expansion": .35, "reference_height": 720, "outro_seconds": DURATION if ending else 0}

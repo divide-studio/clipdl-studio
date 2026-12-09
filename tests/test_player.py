@@ -16,7 +16,7 @@ class PlayerTests(unittest.TestCase):
             path = Path(directory) / '再生テスト.mp4'
             subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-f', 'lavfi',
                             '-i', 'testsrc2=size=320x180:rate=30', '-f', 'lavfi', '-i',
-                            'sine=frequency=440', '-t', '3', '-c:v', 'libx264', '-c:a', 'aac',
+                            'sine=frequency=440', '-t', '12', '-c:v', 'libx264', '-c:a', 'aac',
                             '-movflags', '+faststart', str(path)], check=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
             if os.environ.get('CLIP_TEST_EXE'):

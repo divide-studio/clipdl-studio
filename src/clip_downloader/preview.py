@@ -13,7 +13,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from clip_downloader import release_ui
+from clip_downloader import codex_checks_ui, release_ui, scouting
 from clip_downloader.caption_editor import CONTROLS, SCRIPT
 from clip_downloader.captions import caption_sources, caption_track, import_rows, speaker_catalog
 from clip_downloader.characters import profile_aliases
@@ -42,6 +42,7 @@ header h1{overflow-wrap:anywhere}.views,.toolbar{display:flex;align-items:center
 .workspace{display:grid;grid-template-columns:minmax(320px,.85fr) minmax(0,1.25fr);gap:16px;align-items:start}
 .panel{min-width:0;padding:14px;border:1px solid #dddddf;border-radius:16px;background:#ffffff}
 .panel h2{font-size:17px;margin:12px 0}.panel fieldset{min-width:0}.toolbar{margin:12px 0}
+#ranges li{display:flex;align-items:center;flex-wrap:wrap;gap:4px}#ranges .range-title{width:14em;max-width:100%;flex:1 1 9em}
 #topicName{width:min(100%,18em)}#ranges{padding-left:1.6em}#ranges button{max-width:100%;white-space:normal}
 .actions{flex-wrap:wrap}.transport{margin-left:0}#cueList{display:block;width:100%;padding:4px}
 #cueList option{padding:5px 3px}.panel textarea{box-sizing:border-box}.time-fields{min-width:0}
@@ -88,17 +89,25 @@ const draft=document.getElementById('draft'),zoom=document.getElementById('zoom'
 const initial=JSON.parse(draft.dataset.state);
 let {revision,ranges,selected}=initial;
 const topicName=document.getElementById('topicName');
+const topicTitle=document.getElementById('topicTitle');
+if(topicTitle){topicTitle.value=initial.topicTitle||'';topicTitle.oninput=saveDraft}
 const titles=initial.topicTitles || ranges.map(()=>'');
 if(topicName)topicName.value=initial.topicInput ?? titles[selected] ?? '';
-if(topicName)topicName.oninput=saveDraft;
+if(topicName)topicName.oninput=()=>{
+ if(topicName.dataset.liveTitle==='true'&&selected>=0){titles[selected]=topicName.value.trim();renderRanges(false)}
+ saveDraft();
+};
 let stopAt=null;
 function applyZoom(){document.documentElement.style.zoom=zoom.value}
 function saveDraft(){
  try{
+  if(typeof flushCaptionEdit==='function'&&!flushCaptionEdit(false))return false;
+  if(typeof invalidateCodexChecks==='function')invalidateCodexChecks();
+  if(typeof refreshSectionTitles==='function')refreshSectionTitles();
   const xhr=new XMLHttpRequest();
   xhr.open('POST','draft',false);
   xhr.setRequestHeader('Content-Type','application/json');
-  xhr.send(JSON.stringify({revision,ranges,selected,...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
+  xhr.send(JSON.stringify({revision,ranges,selected,...(typeof codexReviewed!=='undefined'?{codexReviewed}:{}),...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?{topicTitle:track.intro.title}:initial.topicTitle!==undefined?{topicTitle:initial.topicTitle}:{}),...(initial.clipTopicsLoaded?{clipTopicsLoaded:true}:{}),...(typeof reviewState==='function'?reviewState():{}),...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
   if(xhr.status!==200)throw Error(xhr.responseText?JSON.parse(xhr.responseText).error:'アプリとの接続を確認してください。');
   revision=JSON.parse(xhr.responseText).revision;
   draft.textContent='';return true;
@@ -112,8 +121,21 @@ function renderRanges(save=true){
  ranges.forEach(([a,b],i)=>{
   const row=document.createElement('li');row.style.marginBottom='8px';
   const label=document.createElement('button');label.textContent=`${i+1}. ${fmt(a)} ～ ${fmt(b)} (${fmt(b-a)})${i===selected?' 選択中':''}`;
-  if(titles[i])label.textContent=titles[i]+'　'+label.textContent;
-  label.onclick=()=>{selected=i;if(topicName)topicName.value=titles[i];s.value=fmt(a);e.value=fmt(b);stopAt=null;v.currentTime=a;renderRanges()};row.append(label);
+  if(titles[i]&&topicName?.dataset.liveTitle!=='true')label.textContent=titles[i]+'　'+label.textContent;
+  label.onclick=()=>selectRange(i);row.append(label);
+  if(topicName?.dataset.liveTitle==='true'){
+   const title=document.createElement('input');
+   title.className='range-title';title.maxLength=100;title.value=titles[i]||'';
+   title.placeholder='区間タイトル（任意）';title.setAttribute('aria-label',`区間${i+1}のタイトル`);
+   title.oninput=()=>{titles[i]=title.value.trim();if(selected===i)topicName.value=title.value;saveDraft()};
+   row.append(title);
+   if(!document.getElementById('captions')){
+   const endButton=document.createElement('button');
+   endButton.className='range-end';endButton.textContent='終了5秒前';
+   endButton.setAttribute('aria-label',`区間${i+1}の終了5秒前へ移動`);
+   endButton.onclick=()=>selectRange(i,true);row.append(endButton);
+   }
+  }
   for(const [text,action,disabled] of [
    ['↑',()=>moveRange(i,-1),i===0],['↓',()=>moveRange(i,1),i===ranges.length-1],
    ['削除',()=>{ranges.splice(i,1);titles.splice(i,1);selected=-1;if(topicName)topicName.value='';renderRanges()},false]]){
@@ -124,6 +146,13 @@ function renderRanges(save=true){
  document.getElementById('summary').textContent=ranges.length?`${ranges.length}区間 / 合計 ${fmt(ranges.reduce((t,[a,b])=>t+b-a,0))}：上から順に結合します。未登録の入力値は出力に含みません。`:'登録区間なし：開始・終了の1区間を出力します。';
  if(save)saveDraft();
  go.textContent=ranges.length?'登録区間を結合して切り出し':'切り出し開始';
+}
+function selectRange(i,nearEnd=false){
+ const [a,b]=ranges[i];selected=i;
+ if(topicName)topicName.value=titles[i]||'';
+ s.value=fmt(a);e.value=fmt(b);stopAt=null;
+ v.currentTime=nearEnd?Math.max(a,b-5):a;
+ renderRanges();
 }
 function moveRange(i,d){[ranges[i],ranges[i+d]]=[ranges[i+d],ranges[i]];[titles[i],titles[i+d]]=[titles[i+d],titles[i]];selected=i+d;if(topicName)topicName.value=titles[selected]; s.value=fmt(ranges[selected][0]);e.value=fmt(ranges[selected][1]);renderRanges()}
 document.getElementById('addRange').onclick=()=>{try{if(ranges.length>=100)throw Error('区間は100件以内にしてください。');ranges.push(bounds());titles.push((topicName?.value||'').trim());selected=ranges.length-1;renderRanges();status.textContent='区間を追加しました。'}catch(err){status.textContent=err.message}};
@@ -141,6 +170,7 @@ if(initial.start!==undefined){
 renderRanges(false);
 onVideo('loadedmetadata',()=>{
  if(initial.end===undefined && !initial.analysisRange)e.value=fmt(Math.min(30,v.duration));
+ if(typeof restoreReview==='function'&&restoreReview())return;
  if(selected>=0)v.currentTime=ranges[selected][0];
  else if(initial.analysisRange)v.currentTime=initial.analysisRange[0];
 });
@@ -155,7 +185,7 @@ document.getElementById('forward').onclick=()=>{stopAt=null;v.currentTime=Math.m
 document.getElementById('markStart').onclick=()=>{s.value=fmt(v.currentTime);saveDraft()};
 document.getElementById('markEnd').onclick=()=>{e.value=fmt(v.currentTime);saveDraft()};
 document.getElementById('range').onclick=async()=>{try{let [a,b]=bounds();stopAt=b;v.currentTime=a;await v.play()}catch(err){status.textContent=err.message}};
-go.onclick=async()=>{if(typeof renderId!=='undefined'&&renderId){status.textContent='進行中の書き出しを完了またはキャンセルしてください。';return}try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track??undefined})});let data=await r.json();if(!r.ok)throw Error(data.error);if(typeof monitorRender==='function')monitorRender(data.id);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。進捗は画面上部とアプリのキューで確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
+go.onclick=async()=>{if(typeof renderId!=='undefined'&&renderId){status.textContent='進行中の書き出しを完了またはキャンセルしてください。';return}try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track??undefined,...{rangeTitles:ranges.length?titles:['']},...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?.title?{topicTitle:track.intro.title}:initial.topicTitle?{topicTitle:initial.topicTitle}:{} )})});let data=await r.json();if(!r.ok)throw Error(data.error);if(typeof monitorRender==='function')monitorRender(data.id);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。進捗は画面上部とアプリのキューで確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
 const el=id=>document.getElementById(id);
 document.addEventListener('keydown',event=>{
  if(event.code!=='Space'||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||
@@ -173,24 +203,36 @@ __CAPTION_SCRIPT__
 
 
 def editor_page(studio):
-    screen = 'ClipDL Studio' if studio else '範囲クリップ'
+    screen = 'ClipDL Studio' if studio else '下見・範囲クリップ'
     page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間編集' if studio else '切り出す区間')
+    if not studio:
+        page = page.replace('</style>', """
+body{margin:8px auto}
+header{flex-wrap:nowrap!important;gap:8px!important;margin-bottom:6px}
+header h1{flex:1;min-width:0;margin:0;font-size:16px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .header-tools{gap:6px;font-size:14px}
+header button{padding:4px 8px}
+#ranges li{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+#ranges .range-title{width:24em;max-width:100%;flex:1 1 220px}
+</style>""", 1)
+
     for key, markup in {
         '__FOLLOW_TL__': '<button id="followTL" class="editing">再生中のTLへ移動</button><button id="thumbnailReference" class="preview-only">サムネ参考</button>',
         '__VIEW_TABS__': '<nav class="views" aria-label="画面レイアウト"><button id="editView" aria-pressed="true">字幕編集・トピック作成</button>\n<button id="previewView" aria-pressed="false">プレビュー</button></nav>',
-        '__TOPIC_INPUT__': '<label>トピック名 <input id="topicName" maxlength="100" placeholder="任意"></label><button id="allClip">クリップ全て</button>',
+        '__TOPIC_INPUT__': '<label>区間タイトル <input id="topicName" data-live-title="true" maxlength="100" placeholder="選択区間・自動保存"></label><button id="allClip">クリップ全て</button>',
         '__INTRO_SETTINGS__': '<fieldset id="introSettings" class="editing"><legend>イントロ設定</legend>'
-            '<label>イントロタイトル（4秒）<input id="introTitle" maxlength="32" placeholder="日本語・空欄で省略"></label>'
+            '<label>イントロタイトル（4秒）<textarea id="introTitle" rows="2" placeholder="日本語・自動改行／手動改行も可・空欄で省略"></textarea></label>'
             '<label>イントロ解説<textarea id="introDescription" maxlength="80" rows="2" placeholder="タイトルの下に表示"></textarea></label>'
+            '<p id="introFitStatus" role="status" style="font-size:12px;margin:3px 0"></p>'
             '<label>イントロTL番号<input id="introTL" placeholder="例 3, 8, 12"></label>'
             '<button id="translateIntro">イントロ・選択TLをまとめて英語化</button>'
             '<details id="introEnglish"><summary>英語の確認・編集</summary>'
-            '<label>イントロタイトル（英語）<textarea id="introTitleEn" maxlength="64" rows="2"></textarea></label>'
+            '<label>イントロタイトル（英語）<textarea id="introTitleEn" rows="2"></textarea></label>'
             '<label>イントロ解説（英語）<textarea id="introDescriptionEn" maxlength="160" rows="2"></textarea></label>'
             '</details></fieldset>',
         '__RENDER_INDICATOR__': '<div id="renderIndicator" hidden style="flex-shrink:0;padding:6px 10px;border:1px solid #596477;border-radius:6px"><span id="renderStatus" role="status"></span> <progress id="renderProgress" max="100" style="width:180px;max-width:40%;vertical-align:middle"></progress></div>',
         '__PREVIEW_BUTTON__': '<label><input id="includeOutro" type="checkbox" style="width:auto">アウトロを追加（6秒）</label><button id="instantPreview">イントロから再生</button><button id="previewCut">完成プレビュー</button><button id="cancelRender" disabled>書き出しをキャンセル</button>',
-        '__EDITOR__': '<section class="panel editing">' + CONTROLS + '</section>',
+        '__EDITOR__': '<section class="panel editing">' + CONTROLS.replace('<div class="bulk-speakers">', codex_checks_ui.HTML+'<div class="bulk-speakers">', 1) + '</section>',
         '__PREVIEW_DIALOG__': '<dialog id="referenceDialog"><button id="closeReferences">閉じる</button><h2>サムネ参考</h2>'
             '<p>元動画の時刻を指定してPNGを保存します。</p><label>時刻（秒）<input id="referenceTime" type="number" min="0" step="0.01"></label>'
             '<button id="captureReference">この時刻を登録・保存</button><button id="openReferences">保存フォルダーを開く</button>'
@@ -199,11 +241,13 @@ def editor_page(studio):
     }.items():
         page = page.replace(key, markup if studio else '')
     if not studio:
+        page = page.replace('<section class="editing">', '<section class="editing"><label>トピックタイトル <input id="topicTitle" maxlength="100" placeholder="この区間構成全体のタイトル・自動保存" style="width:32em;max-width:100%"></label><button id="applySavedTitles">結合済み動画にタイトルを適用</button><input id="topicName" type="hidden" data-live-title="true" maxlength="100">', 1)
+        page = page.replace('<div class="video-tools">', scouting.HTML+'<div class="video-tools">')
         page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
     if studio:
         page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
         page = page.replace('<p id="status"', release_ui.HTML+'<p id="status"')
-    return page.replace('__CAPTION_SCRIPT__', SCRIPT+release_ui.SCRIPT if studio else 'const track=null;')
+    return page.replace('__CAPTION_SCRIPT__', SCRIPT+codex_checks_ui.SCRIPT+release_ui.SCRIPT if studio else 'const track=null;'+scouting.SCRIPT)
 
 
 class PreviewServer:
@@ -284,9 +328,15 @@ class PreviewServer:
                                 draft.update(old, revision=0)
                             else:
                                 draft.update({k: old[k] for k in ('ranges', 'selected', 'start', 'end', 'zoom') if k in old})
+                        if record['studio'] and record.get('initial_topics') and not draft.get('clipTopicsLoaded'):
+                            if not draft.get('ranges'):
+                                draft.update(record['initial_topics'])
+                            draft['clipTopicsLoaded'] = True
                         if record['subtitles']:
                             draft['analysisRange'] = record['analysis_range']
                         if record['studio']:
+                            from clip_downloader.codex_checks import review_checks
+                            draft['codexReview'] = review_checks(record['caption_path'])
                             draft['speakerColors'] = COLORS
                             draft['characters'] = profile_aliases()
                         if record['initial_track'] is not None:
@@ -384,7 +434,7 @@ class PreviewServer:
             def do_POST(self):
                 record, action = self.source()
                 origin = self.headers.get('Origin')
-                if record is None or action not in ('clip', 'draft', 'preview', 'english', 'cancel', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
+                if record is None or action not in ('clip', 'draft', 'preview', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
                     self.send_error(403)
                     return
                 try:
@@ -392,6 +442,35 @@ class PreviewServer:
                     if not 0 < size <= 8 * 1024 * 1024 or self.headers.get('Content-Type') != 'application/json':
                         raise ValueError('不正なリクエストです。')
                     data = json.loads(self.rfile.read(size))
+                    if action in ('metadata-targets', 'metadata-apply'):
+                        from clip_downloader.clip_metadata import apply_titles, matching_clips
+                        if record['studio']:
+                            raise ValueError('下見・範囲クリップから実行してください。')
+                        if action == 'metadata-targets':
+                            pairs = data.get('ranges')
+                            if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
+                                raise ValueError('適用する区間を指定してください。')
+                            targets = {}
+                            entries = []
+                            for path, item, output in matching_clips(record['path'], record['directory'], pairs):
+                                token = secrets.token_urlsafe(18)
+                                targets[token] = (path, pairs, path.read_bytes())
+                                entries.append({'id': token, 'title': item.get('title', ''),
+                                                'output': str(output)})
+                            record['metadata_targets'] = targets
+                            self.reply(200, {'targets': entries})
+                        else:
+                            target = record.get('metadata_targets', {}).get(data.get('id'))
+                            if not target:
+                                raise ValueError('適用先を選び直してください。')
+                            path, pairs, expected = target
+                            if pairs != data.get('ranges'):
+                                raise ValueError('区間構成が変わっています。対象を選び直してください。')
+                            output = apply_titles(path, record['path'], pairs,
+                                                  data.get('topicTitle'), data.get('rangeTitles'), expected)
+                            record['metadata_targets'] = {}
+                            self.reply(200, {'output': output})
+                        return
                     if action.startswith('release-'):
                         if not record['studio']:
                             raise ValueError('ClipDL Studioで公開準備を開いてください。')
@@ -450,8 +529,12 @@ class PreviewServer:
                         raise ValueError('各区間の開始・終了を指定してください。')
                     ranges = tuple((float(a), float(b)) for a, b in pairs)
                     directory = owner.preview_folder.name if action == 'preview' else record['directory']
+                    topic_title = data.get('topicTitle', '')
+                    if not isinstance(topic_title, str) or len(topic_title) > 4000:
+                        raise ValueError('トピックタイトルは4000文字以内で入力してください。')
                     request = LocalClipRequest(record['path'], directory, *ranges[0],
-                                               record['title'], record['source_url'], ranges, data.get('captions'))
+                                               topic_title.strip() or record['title'], record['source_url'], ranges, data.get('captions'),
+                                               tuple(data.get('rangeTitles', ())))
                     request.validate()
                 except (ValueError, TypeError, KeyError, AttributeError, OSError, sqlite3.Error) as error:
                     self.reply(400, {'error': str(error)})
@@ -499,12 +582,33 @@ class PreviewServer:
                 or data['zoom'] not in ('75%', '100%', '125%', '150%', '200%')):
             raise ValueError('下書きの形式を確認してください。')
         fields = {k: data[k] for k in ('ranges', 'selected', 'start', 'end', 'zoom')}
+        if 'clipTopicsLoaded' in data:
+            if not isinstance(data['clipTopicsLoaded'], bool):
+                raise ValueError('区間の読込状態が不正です。')
+            fields['clipTopicsLoaded'] = data['clipTopicsLoaded']
+        if 'codexReviewed' in data:
+            reviewed = data['codexReviewed']
+            if (not isinstance(reviewed, dict) or len(reviewed) > 10000
+                    or any(not isinstance(k, str) or len(k) > 200
+                           or not isinstance(v, str) or len(v) > 5000 for k, v in reviewed.items())):
+                raise ValueError('確認済みの記録が不正です。')
+            fields['codexReviewed'] = reviewed
+        if 'topicTitle' in data:
+            if not isinstance(data['topicTitle'], str) or len(data['topicTitle']) > 4000:
+                raise ValueError('トピックタイトルは4000文字以内で入力してください。')
+            fields['topicTitle'] = data['topicTitle']
         if 'topicTitles' in data:
             titles, name = data['topicTitles'], data.get('topicInput', '')
             if (not isinstance(titles, list) or len(titles) != len(ranges)
                     or any(not isinstance(t, str) or len(t) > 100 for t in [*titles, name])):
                 raise ValueError('トピック名を確認してください。')
             fields.update(topicTitles=titles, topicInput=name)
+        if 'reviewPosition' in data or 'reviewRate' in data:
+            position, rate = data.get('reviewPosition'), data.get('reviewRate')
+            if (type(position) not in (int, float) or not math.isfinite(position) or not 0 <= position <= 1e9
+                    or type(rate) not in (int, float) or rate not in (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2)):
+                raise ValueError('下見の再生位置・速度が不正です。')
+            fields.update(reviewPosition=position, reviewRate=rate)
         if 'captions' in data:
             fields['captions'] = caption_track(data['captions'])
         state = json.dumps(fields, ensure_ascii=False)
@@ -528,6 +632,14 @@ class PreviewServer:
         if subtitles:
             identity.append(os.path.normcase(str(subtitles.resolve())))
         draft_key = json.dumps(identity)
+        from clip_downloader.clip_topics import exported_topics
+        initial_topics = exported_topics(path) if studio or subtitles else None
+        if (studio or subtitles) and not initial_topics:
+            range_key = json.dumps([*json.loads(legacy_key), 'range'])
+            prior = self.load_draft(range_key)
+            if prior.get('ranges'):
+                initial_topics = {k: prior[k] for k in
+                    ('ranges', 'topicTitles', 'topicTitle', 'topicInput', 'selected', 'start', 'end') if k in prior}
         initial_track = None
         caption_path = subtitles
         if studio or subtitles:
@@ -545,8 +657,9 @@ class PreviewServer:
         self.sources[key] = {'draft_key': draft_key, 'path': str(path), 'previews': {}, 'directory': directory,
                              'studio': bool(studio or subtitles), 'legacy_key': legacy_key,
                              'subtitles': subtitles, 'initial_track': initial_track, 'caption_path': caption_path,
+                             'initial_topics': initial_topics,
                              'analysis_range': record.get('range'),
-                             'title': str(record.get('title') or path.stem),
+                             'title': str((initial_topics or {}).get('topicTitle') or record.get('title') or path.stem),
                              'source_url': record.get('source_url', '')}
         return f'{self.origin}/{key}/'
 

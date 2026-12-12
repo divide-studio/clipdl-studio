@@ -120,16 +120,47 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             track.rows.push({start:2,end:3,ja:'次の字幕',en:'Next',id:'navigate-next'},
                                             {start:3,end:4,ja:'解説',en:'',commentary_only:true,id:'navigate-note'});
                             refreshCueList();
-                            const first=el('previousCue').disabled&&!el('nextCue').disabled;
+                            const first=el('previousCue').disabled&&!el('nextCue').disabled&&el('cueLegend').textContent==='選択中の字幕（1 / 3）';
                             el('nextCue').click();
-                            const next=cueIndex===1&&Math.abs(v.currentTime-2)<.05&&el('nextCue').disabled&&!el('previousCue').disabled;
+                            const next=cueIndex===1&&Math.abs(v.currentTime-2)<.05&&el('nextCue').disabled&&!el('previousCue').disabled&&el('cueLegend').textContent==='選択中の字幕（2 / 3）';
                             el('previousCue').click();
                             const previous=cueIndex===0&&Math.abs(v.currentTime-track.rows[0].start)<.05&&v.paused;
                             track.rows.splice(1);refreshCueList();
-                            first&&next&&previous&&el('previousCue').disabled&&el('nextCue').disabled
+                            first&&next&&previous&&el('previousCue').disabled&&el('nextCue').disabled&&el('cueLegend').textContent==='選択中の字幕（1 / 1）'
                         """)
                         if not navigation_ok:
                             raise RuntimeError("前の字幕・次の字幕への移動と端でのボタン無効化を確認できませんでした。")
+                        playback_selection_ok = window.evaluate_js("""
+                            v.pause();const originalRows=[...track.rows];
+                            track.rows.splice(0,track.rows.length,{start:0,end:1,ja:'先頭',en:''},
+                                {start:1,end:2,ja:'次',en:''},{start:2,end:3,ja:'解説',en:'',commentary_only:true});
+                            cueIndex=0;refreshCueList();rebuildLiveCues();el('row0').focus();
+                            const defaultOption=track.playbackPreviewOnly&&el('playbackPreviewOnly').checked;
+                            v.currentTime=1.2;followPlayback(true);
+                            const separate=cueIndex===0&&el('row0').getAttribute('aria-pressed')==='true'&&
+                                el('row1').getAttribute('aria-pressed')==='false'&&el('row1').getAttribute('aria-current')==='time';
+                            el('row0').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+                            const down=cueIndex===1&&Math.abs(v.currentTime-1.2)<.05;
+                            el('row1').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
+                            const up=cueIndex===0;
+                            el('ja').focus();el('ja').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+                            v.currentTime=.2;followPlayback();
+                            const typing=cueIndex===0&&el('row0').getAttribute('aria-current')==='time';
+                            v.currentTime=3.5;followPlayback(true);
+                            const gap=!el('cueList').querySelector('[aria-current]');
+                            el('playbackPreviewOnly').checked=false;el('playbackPreviewOnly').dispatchEvent(new Event('change'));
+                            v.currentTime=1.2;followPlayback(true);
+                            const legacy=cueIndex===1;
+                            const request=new XMLHttpRequest();request.open('GET',location.href,false);request.send();
+                            const stored=JSON.parse(new DOMParser().parseFromString(request.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const saved=stored.captions.playbackPreviewOnly===false;
+                            track.playbackPreviewOnly=true;el('playbackPreviewOnly').checked=true;
+                            track.rows.splice(0,track.rows.length,...originalRows);cueIndex=0;followedCue=-1;
+                            refreshCueList();rebuildLiveCues();saveDraft();
+                            defaultOption&&separate&&down&&up&&typing&&gap&&legacy&&saved
+                        """)
+                        if not playback_selection_ok:
+                            raise RuntimeError("再生中TLの仮選択・上下キー操作・追従設定の保存を確認できませんでした。")
                         hidden_ok = window.evaluate_js("""
                             const originalText=track.rows[0].ja;
                             const hide=el('cueList').querySelector('.cue-hide input');
@@ -255,6 +286,53 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         if not shortcuts_ok:
                             raise RuntimeError("数字キーの話者適用・入力中の無効化・対応番号の保存を確認できませんでした。")
+                        next_speaker_ok = window.evaluate_js("""
+                            const previous=[...track.rows];
+                            track.rows.splice(0,track.rows.length,{start:0,end:1,ja:'先頭',en:''},
+                                {start:1,end:2,ja:'非表示',en:'',hidden:true},
+                                {start:2,end:3,ja:'現在',en:''},{start:3,end:4,ja:'非表示',en:'',hidden:true},
+                                {start:4,end:5,ja:'次',en:''});
+                            el('unassignedOnly').checked=true;cueIndex=2;refreshCueList();rebuildLiveCues();
+                            v.pause();v.currentTime=2.2;el('row2').focus();
+                            el('row2').dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true,cancelable:true}));
+                            const next=cueIndex===4&&document.activeElement===el('row4')&&
+                                !el('row2')&&el('row4').getAttribute('aria-pressed')==='true'&&Math.abs(v.currentTime-2.2)<.05;
+                            el('row4').dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true,cancelable:true}));
+                            const noWrap=cueIndex===-1&&!el('cueList').querySelector('[aria-pressed=true]')&&!!el('row0');
+                            el('unassignedOnly').checked=false;track.rows.splice(0,track.rows.length,...previous);
+                            cueIndex=0;refreshCueList();rebuildLiveCues();saveDraft();
+                            next&&noWrap
+                        """)
+                        if not next_speaker_ok:
+                            raise RuntimeError("話者適用後の次TL選択・非表示のスキップ・先頭への移動防止を確認できませんでした。")
+                        speaker_undo_ok = window.evaluate_js("""
+                            const originalRows=[...track.rows];speakerUndoHistory.length=0;
+                            track.rows.splice(0,track.rows.length,{start:0,end:1,ja:'変更しない本文',en:''},
+                                {start:1,end:2,ja:'次',en:''},{start:2,end:3,ja:'次々',en:'',speaker:'前の話者'});
+                            cueIndex=0;el('unassignedOnly').checked=true;refreshCueList();rebuildLiveCues();
+                            el('row0').focus();v.pause();v.currentTime=.2;
+                            el('row0').dispatchEvent(new KeyboardEvent('keydown',{key:'1',bubbles:true,cancelable:true}));
+                            const advanced=cueIndex===1&&!el('row0');
+                            el('row1').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}));
+                            const restored=cueIndex===0&&!Object.hasOwn(track.rows[0],'speaker')&&!!el('row0')&&Math.abs(v.currentTime-.2)<.05;
+                            el('unassignedOnly').checked=false;
+                            assignSpeaker([track.rows[0],track.rows[2]],'一括テスト');
+                            track.rows[0].ja='別途編集した本文';el('ja').focus();
+                            const before=speakerUndoHistory.length;
+                            el('ja').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}));
+                            const inputKept=speakerUndoHistory.length===before;
+                            el('cueList').focus();
+                            el('cueList').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}));
+                            const batch=!Object.hasOwn(track.rows[0],'speaker')&&track.rows[2].speaker==='前の話者'&&track.rows[0].ja==='別途編集した本文';
+                            const request=new XMLHttpRequest();request.open('GET',location.href,false);request.send();
+                            const stored=JSON.parse(new DOMParser().parseFromString(request.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const saved=!stored.captions.rows[0].speaker&&stored.captions.rows[2].speaker==='前の話者';
+                            track.rows.splice(0,track.rows.length,...originalRows);cueIndex=0;speakerUndoHistory.length=0;
+                            refreshCueList();rebuildLiveCues();saveDraft();
+                            advanced&&restored&&inputKept&&batch&&saved
+                        """)
+                        if not speaker_undo_ok:
+                            raise RuntimeError("Ctrl+Zによる話者変更の取り消し・入力保護・保存を確認できませんでした。")
                         dock_ok = window.evaluate_js("""
                             const panes=[el('cueList'),el('fieldHome')];
                             const positions=panes.map(p=>p.getBoundingClientRect());
@@ -310,6 +388,27 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         if not menu_ok:
                             raise RuntimeError("右クリックした字幕の削除を確認できませんでした。")
+                        context_speaker_ok = window.evaluate_js("""
+                            const row=track.rows[0],original=row.speaker;
+                            track.rows.push({start:4,end:5,ja:'別のTL',en:'',speaker:'別の話者'});
+                            refreshCueList();selectCue(1);checkedRows.add(row);checkedRows.add(track.rows[1]);
+                            el('row0').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            el('cueSpeakerMenu').querySelector('summary').click();
+                            const opened=el('cueSpeakerMenu').open;
+                            const target=currentSpeakerOrder()[0];
+                            el('cueSpeakerChoices').querySelector('button').click();
+                            const single=cueIndex===0&&row.speaker===target&&track.rows[1].speaker==='別の話者';
+                            const request=new XMLHttpRequest();request.open('GET',location.href,false);request.send();
+                            const stored=JSON.parse(new DOMParser().parseFromString(request.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const saved=stored.captions.rows[0].speaker===target;
+                            el('cueList').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            const emptyDisabled=el('cueSpeakerMenu').querySelector('summary').getAttribute('aria-disabled')==='true';
+                            cueMenu.hidePopover();row.speaker=original;track.rows.splice(1);checkedRows.clear();
+                            refreshCueList();rebuildLiveCues();saveDraft();
+                            opened&&single&&saved&&emptyDisabled
+                        """)
+                        if not context_speaker_ok:
+                            raise RuntimeError("右クリックしたTLだけへの話者適用と保存を確認できませんでした。")
                         timing_ok = window.evaluate_js("""
                             v.pause();track.rows[0].start=0.2;track.rows[0].end=2.875;updateFields();
                             v.currentTime=1.26;el('setCueEndNow').click();

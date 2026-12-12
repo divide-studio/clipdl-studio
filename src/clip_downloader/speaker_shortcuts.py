@@ -19,8 +19,14 @@ document.addEventListener('keydown',event=>{
  const row=track.rows[cueIndex],name=currentSpeakerOrder()[Number(event.key)-1];
  if(!row||!name)return;
  event.preventDefault();event.stopImmediatePropagation();
- checkedRows.delete(row);assignSpeaker([row],name);
- el('row'+cueIndex)?.focus();
+ const originalIndex=cueIndex;
+ checkedRows.delete(row);changeSpeakers([row],name);
+ let next=originalIndex+1;
+ while(next<track.rows.length&&(!visibleCue(track.rows[next])||track.rows[next].hidden||track.rows[next].commentary_only))next++;
+ cueIndex=next<track.rows.length?next:(visibleCue(row)?originalIndex:-1);
+ refreshCueList(true);rebuildLiveCues();saveDraft();
+ const selected=el('row'+cueIndex);selected?.focus({preventScroll:true});selected?.scrollIntoView({block:'nearest'});
+ if(cueIndex<0)el('cueList')?.focus({preventScroll:true});
  status.textContent='数字 '+event.key+'：選択したTLに「'+name+'」を適用しました。';
 },true);
 """

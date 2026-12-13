@@ -9,12 +9,25 @@ from pathlib import Path
 
 def executable():
     configured = os.environ.get('CLIPDOWNLOADER_CODEX', '')
-    candidate = configured or shutil.which('codex.exe') or shutil.which('codex')
+    candidate = configured or shutil.which('codex.exe')
+    if not candidate and os.name == 'nt':
+        # Explorer shortcuts need not inherit the Codex desktop app's PATH.
+        try:
+            package = subprocess.run(
+                ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                 ('[Console]::OutputEncoding=[Text.Encoding]::UTF8; '
+                 '(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation')],
+                capture_output=True, text=True, encoding='utf-8', timeout=10, check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            if package.returncode == 0 and package.stdout.strip():
+                candidate = Path(package.stdout.strip()) / 'app' / 'resources' / 'codex.exe'
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     if not candidate or not Path(candidate).is_file():
         raise ValueError('Windows版Codexをインストールしてログインしてください。必要ならCLIPDOWNLOADER_CODEXで実行ファイルを指定してください。')
     if Path(candidate).suffix.lower() != '.exe':
         raise ValueError('Windows版のcodex.exeを指定してください。')
-    return candidate
+    return str(Path(candidate).absolute())
 
 
 def run_json(prompt):

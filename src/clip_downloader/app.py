@@ -248,7 +248,7 @@ class Application:
         self.codex_effort = tk.StringVar(value=self.codex_review["reasoning_effort"])
         ttk.Label(codex_box, text="モデル").grid(row=0, column=0, sticky="w")
         ttk.Combobox(codex_box, textvariable=self.codex_model,
-                     values=("gpt-6.1-sol", "gpt-6-sol"), width=24).grid(row=0, column=1, padx=8)
+                     values=("gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-sol"), width=24).grid(row=0, column=1, padx=8)
         ttk.Label(codex_box, text="推論の強さ").grid(row=1, column=0, sticky="w")
         ttk.Combobox(codex_box, textvariable=self.codex_effort,
                      values=EFFORTS, state="readonly", width=24).grid(row=1, column=1, padx=8, pady=6)

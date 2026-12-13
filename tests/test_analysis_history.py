@@ -169,7 +169,7 @@ class HistoryTests(unittest.TestCase):
                 root.update()
                 self.assertLessEqual(history.report_button.winfo_rootx() + history.report_button.winfo_width(),
                                      root.winfo_rootx() + root.winfo_width())
-                def review(path, studio, progress):
+                def review(path, progress):
                     progress('日本語チェック中')
                     return {'report': str(Path(directory) / 'report.txt'), 'fixed': 2, 'checks': 1}
                 with patch('clip_downloader.analysis_history.review_in_codex', side_effect=review) as runner:

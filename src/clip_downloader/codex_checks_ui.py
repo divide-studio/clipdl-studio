@@ -40,16 +40,16 @@ function invalidateCodexChecks(){
 function refreshCodexChecks(){
  if(!codexReviews)return;
  const list=el('codexCheckList');if(!list)return;const index=codexIndex();
- list.replaceChildren();let pending=0;
+ list.replaceChildren();let pending=0;window.pendingTL=new Set();
  for(const item of codexReviews.items){
   const key=codexKey(item),row=codexRow(item,index),done=!!row&&codexReviewed[key]===codexSnapshot(row);
-  if(!done)pending++;
+  if(!done){pending++;if(row)window.pendingTL.add(row)}
   if(done&&el('codexPendingOnly').checked)continue;
   const line=document.createElement('div'),jump=document.createElement('button');
   jump.textContent=fmt(Number(item.start)||0)+' '+item.before;
   jump.disabled=!row;
   jump.onclick=()=>{
-   setView(false);v.pause();el('unassignedOnly').checked=false;refreshCueList();
+   setView(false);v.pause();el('unassignedOnly').checked=false;revealCue(row);refreshCueList();
    const index=track.rows.indexOf(row);selectCue(index);
    el('row'+index)?.scrollIntoView({block:'nearest'});el('ja').focus();
   };
@@ -65,6 +65,9 @@ function refreshCodexChecks(){
   };
   line.append(jump,reason,confirm);list.append(line);
  }
+ window.pendingCount=pending;el('codexChecks').dataset.total=codexReviews.items.length;
+ for(const node of el('cueList').querySelectorAll('.cue-row'))node.classList.toggle('pending',window.pendingTL.has(track.rows[node.dataset.index]));
+ updateStudioCounts();
  el('codexCheckSummary').textContent='Codexの要確認：未確認 '+pending+' / '+codexReviews.items.length+'件';
  if(!codexReviews.items.length)list.textContent='この解析の保存済みCodex要確認はありません。';
 }

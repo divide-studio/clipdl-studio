@@ -1,61 +1,62 @@
 #!/usr/bin/env python3
 """Text-only Japanese correction via the logged-in Codex CLI; no ASR or video edits."""
-import argparse
 import copy
-import fcntl
 import json
 import os
-import selectors
-import signal
+import queue
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
 
+from clip_downloader.native_codex import executable
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def rate_limits():
     """Read quota without submitting a model turn. Unavailable is never zero."""
-    process = None
     try:
-        process = subprocess.Popen(['/bin/bash', '-ic', 'exec codex app-server'],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, text=True, start_new_session=True)
-        def send(value):
-            process.stdin.write(json.dumps(value) + '\n')
-            process.stdin.flush()
-        send({'id': 1, 'method': 'initialize', 'params': {
-            'clientInfo': {'name': 'clipdl-review', 'version': '1.0'}}})
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            deadline = time.monotonic() + 8
-            while time.monotonic() < deadline:
-                if not selector.select(timeout=max(0, deadline-time.monotonic())):
-                    break
-                line = process.stdout.readline()
-                if not line:
-                    break
-                event = json.loads(line)
-                if event.get('id') == 1:
-                    if 'error' in event:
-                        return None
-                    send({'method': 'initialized'})
-                    send({'id': 2, 'method': 'account/rateLimits/read'})
-                elif event.get('id') == 2:
-                    return event.get('result', {}).get('rateLimits')
-    except (OSError, ValueError, TypeError):
-        pass
-    finally:
-        if process is not None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=2)
-            except (OSError, subprocess.TimeoutExpired):
+        with tempfile.TemporaryDirectory(prefix='clip-quota-') as cwd, subprocess.Popen(
+                [executable(), 'app-server'], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding='utf-8', creationflags=NO_WINDOW) as process:
+            events = queue.Queue()
+
+            def read_events():
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
-                except OSError:
+                    for line in process.stdout:
+                        events.put(json.loads(line))
+                except (OSError, ValueError):
                     pass
+                finally:
+                    events.put(None)
+
+            def send(value):
+                process.stdin.write(json.dumps(value) + '\n')
+                process.stdin.flush()
+
+            reader = threading.Thread(target=read_events, daemon=True)
+            reader.start()
+            try:
+                send({'id': 1, 'method': 'initialize', 'params': {
+                    'clientInfo': {'name': 'clipdl-review', 'version': '1.0'}}})
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    event = events.get(timeout=max(0, deadline - time.monotonic()))
+                    if not isinstance(event, dict) or 'error' in event:
+                        break
+                    if event.get('id') == 1:
+                        send({'method': 'initialized'})
+                        send({'id': 2, 'method': 'account/rateLimits/read'})
+                    elif event.get('id') == 2:
+                        return event.get('result', {}).get('rateLimits')
+            finally:
+                process.kill()
+                reader.join(timeout=2)
+    except (OSError, ValueError, TypeError, AttributeError, queue.Empty):
+        pass
     return None
 
 
@@ -110,10 +111,6 @@ SCHEMA = {
                        'status': {'type': 'string', 'enum': ['fix', 'check']}}
     }}}
 }
-
-
-def emit(message):
-    print(json.dumps({'type': 'progress', 'text': message}, ensure_ascii=False), flush=True)
 
 
 def resolve_target(path):
@@ -182,27 +179,31 @@ def run_codex(rows, folder, *, model='gpt-6.1-sol', reasoning_effort='medium'):
 各id・beforeは完全一致で返す。変更・要確認のある行だけitemsに返し、問題なしなら空配列。
 reasonは日本語で短く。時刻・話者・翻訳等は変更不可。日本語の句読点だけの大量変更は不要。
 字幕データ:\n''' + json.dumps(rows, ensure_ascii=False)
-    command = ['/bin/bash', '-ic', ('exec codex exec --json --sandbox read-only --skip-git-repo-check '
-               '--color never --output-schema "$1" --output-last-message "$2" --model "$3" -c "$4" -'),
-               'codex-japanese-review', str(schema), str(answer), model,
-               'model_reasoning_effort=' + json.dumps(reasoning_effort)]
-    # A disposable working directory avoids project-specific editing instructions.
-    with tempfile.TemporaryDirectory(prefix='clip-codex-') as cwd, \
-            (folder / 'codex.log').open('w', encoding='utf-8') as log:
-        process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=log,
-                                   stderr=log, text=True, encoding='utf-8', start_new_session=True)
+    command = [executable(), 'exec', '--json', '--sandbox', 'read-only', '--ephemeral',
+               '--skip-git-repo-check', '--color', 'never', '--output-schema', str(schema.resolve()),
+               '--output-last-message', str(answer.resolve()), '--model', model,
+               '-c', 'model_reasoning_effort=' + json.dumps(reasoning_effort), '-']
+    with tempfile.TemporaryDirectory(prefix='clip-codex-') as cwd:
         try:
-            process.communicate(prompt, timeout=1800)
+            process = subprocess.run(command, cwd=cwd, input=prompt.encode('utf-8'),
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     timeout=1800, check=False, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired as error:
-            os.killpg(process.pid, signal.SIGTERM)
+            raise RuntimeError('Codexが時間内に完了しませんでした。元データは未変更です。') from error
+    # Retain only numeric usage, never CLI diagnostics or transcript events.
+    with (folder / 'codex.log').open('w', encoding='utf-8') as log:
+        for line in process.stdout.splitlines():
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-            raise RuntimeError(f'Codexが時間内に完了しませんでした。元データは未変更です。ログ: {folder / "codex.log"}') from error
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get('type') == 'turn.completed':
+                usage = event.get('usage')
+                keys = ('input_tokens', 'cached_input_tokens', 'output_tokens')
+                if isinstance(usage, dict) and all(type(usage.get(k)) is int for k in keys):
+                    log.write(json.dumps({'type': 'turn.completed', 'usage': {k: usage[k] for k in keys}}) + '\n')
     if process.returncode or not answer.is_file():
-        raise RuntimeError(f'Codexを実行できませんでした。WSL側のcodex loginとログを確認してください: {folder / "codex.log"}')
+        raise RuntimeError('Windows版Codexのログイン状態、モデル・推論設定と接続を確認してください。')
     result = json.loads(answer.read_text(encoding='utf-8'))
     if not isinstance(result, dict) or set(result) != {'items'} or not isinstance(result['items'], list):
         raise ValueError('Codexの応答形式が不正です。元データは未変更です。')
@@ -214,16 +215,22 @@ def timestamp(seconds):
     return f'{n // 3600:02}:{n // 60 % 60:02}:{n % 60:02}'
 
 
-def review(path, runner=run_codex):
+def review(path, runner=run_codex, progress=lambda _: None):
     started = time.monotonic()
     before_limits = rate_limits()
     target, field = resolve_target(path)
     root = target.parent / 'codex-reviews'
     root.mkdir(exist_ok=True)
-    with (root / 'review.lock').open('a') as lock:
+    with (root / 'review.lock').open('a+b') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
+            if os.name == 'nt':
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
             raise ValueError('この解析はすでにCodexでチェック中です。') from error
         original = target.read_bytes()
         data = json.loads(original)
@@ -238,7 +245,7 @@ def review(path, runner=run_codex):
         for offset in range(0, len(rows), 120):
             batch = folder / f'batch-{offset // 120 + 1:03}'
             batch.mkdir()
-            emit(f'Codexで日本語チェック中: {offset+1}〜{min(offset+120, len(rows))} / {len(rows)}件')
+            progress(f'Codexで日本語チェック中: {offset+1}〜{min(offset+120, len(rows))} / {len(rows)}件')
             batch_rows = rows[offset:offset+120]
             found = runner(batch_rows, batch)
             if any(not isinstance(item, dict) or item.get('id') not in {r['id'] for r in batch_rows}
@@ -279,23 +286,3 @@ def review(path, runner=run_codex):
         text_report.write_text('\n'.join(lines), encoding='utf-8-sig')
         return {'metrics': metrics, 'report': str(text_report), 'fixed': sum(i['status'] == 'fix' for i in changes),
                 'checks': sum(i['status'] == 'check' for i in changes), 'target': str(target)}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--analysis', required=True, type=Path)
-    parser.add_argument('--model', default='gpt-6.1-sol')
-    parser.add_argument('--reasoning-effort', default='medium', choices=('low', 'medium', 'high', 'xhigh'))
-    args = parser.parse_args()
-    try:
-        result = review(args.analysis, runner=lambda rows, folder: run_codex(
-            rows, folder, model=args.model, reasoning_effort=args.reasoning_effort))
-        print(json.dumps({'type': 'done', **result}, ensure_ascii=False), flush=True)
-    except Exception as error:  # noqa: BLE001 - report bridge errors to the Windows UI
-        print(json.dumps({'type': 'error', 'text': str(error)}, ensure_ascii=False), flush=True)
-        return 1
-    return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

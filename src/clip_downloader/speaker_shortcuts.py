@@ -19,6 +19,10 @@ document.addEventListener('keydown',event=>{
  const row=track.rows[cueIndex],name=currentSpeakerOrder()[Number(event.key)-1];
  if(!row||!name)return;
  event.preventDefault();event.stopImmediatePropagation();
+ applySingleSpeaker(name,'数字 '+event.key);
+},true);
+function applySingleSpeaker(name,source){
+ const row=track.rows[cueIndex];if(!row)return;
  const originalIndex=cueIndex;
  checkedRows.delete(row);changeSpeakers([row],name);
  let next=originalIndex+1;
@@ -27,6 +31,6 @@ document.addEventListener('keydown',event=>{
  refreshCueList(true);rebuildLiveCues();saveDraft();
  const selected=el('row'+cueIndex);selected?.focus({preventScroll:true});selected?.scrollIntoView({block:'nearest'});
  if(cueIndex<0)el('cueList')?.focus({preventScroll:true});
- status.textContent='数字 '+event.key+'：選択したTLに「'+name+'」を適用しました。';
-},true);
+ status.textContent=source+'：選択したTLに「'+name+'」を適用しました。';
+}
 """

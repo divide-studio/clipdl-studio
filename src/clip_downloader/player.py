@@ -169,9 +169,20 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const persisted=JSON.parse(new DOMParser().parseFromString(snapshot.responseText,'text/html').querySelector('#draft').dataset.state);
                             const retained=track.rows.length===1&&track.rows[0].ja===originalText&&persisted.captions.rows[0].hidden===true;
                             const suppressed=!liveCues[0]&&el('row0').textContent.includes('非表示');
+                            track.rows.push({start:4,end:5,ja:'表示対象',en:'',speaker:'話者'});
+                            el('hideHiddenTL').checked=true;el('hideHiddenTL').dispatchEvent(new Event('change'));
+                            const filtered=!el('row0')&&!!el('row1')&&track.rows[0].hidden&&cueIndex===1;
+                            el('checkAll').checked=true;el('checkAll').dispatchEvent(new Event('change'));
+                            const bulk=checkedRows.size===1&&checkedRows.has(track.rows[1]);
+                            el('unassignedOnly').checked=true;el('unassignedOnly').dispatchEvent(new Event('change'));
+                            const combined=!el('cueList').querySelector('.cue-row')&&cueIndex===-1;
+                            const savedRequest=new XMLHttpRequest();savedRequest.open('GET',location.href,false);savedRequest.send();
+                            const savedFilter=JSON.parse(new DOMParser().parseFromString(savedRequest.responseText,'text/html').querySelector('#draft').dataset.state).captions.hideHiddenTL===true;
+                            el('unassignedOnly').checked=false;track.rows.splice(1);checkedRows.clear();
+                            el('hideHiddenTL').checked=false;el('hideHiddenTL').dispatchEvent(new Event('change'));
                             const restore=el('cueList').querySelector('.cue-hide input');
                             restore.checked=false;restore.dispatchEvent(new Event('change'));
-                            retained&&suppressed&&!!liveCues[0]&&!track.rows[0].hidden
+                            retained&&suppressed&&filtered&&bulk&&combined&&savedFilter&&!!liveCues[0]&&!track.rows[0].hidden
                         """)
                         if not hidden_ok:
                             raise RuntimeError("TLを保持したままの非表示・保存・再表示を確認できませんでした。")
@@ -268,7 +279,16 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const keep=track.rows[0],originalSpeaker=keep.speaker;
                             track.rows.push({start:4,end:5,ja:'別のTL',en:'',speaker:'話者2'});
                             refreshCueList();selectCue(0);el('row0').focus();
+                            el('styleTab').click();
+                            const settings=el('displayOptions').clientHeight>0&&!el('introSettings').clientHeight;
+                            el('topicTab').click();
+                            el('tlSearch').value='別のtl';refreshCueList();
+                            const filtered=!el('row0')&&cueIndex===1&&!!el('row1');
+                            el('tlSearch').value='';refreshCueList();selectCue(0);
                             const target=track.speakerOrder.indexOf('話者2')+1;
+                            el('speakerStrip').children[target-1].click();
+                            const chip=keep.speaker==='話者2'&&cueIndex===1&&undoSpeakerAssignment()&&cueIndex===0;
+                            window.studioLayout={list:46,top:40,video:41};
                             el('row0').dispatchEvent(new KeyboardEvent('keydown',{key:String(target),bubbles:true,cancelable:true}));
                             const assigned=keep.speaker==='話者2'&&track.rows[1].speaker==='話者2';
                             const stable=track.speakerOrder.includes(originalSpeaker);
@@ -282,7 +302,9 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             const stored=JSON.parse(new DOMParser().parseFromString(request.responseText,'text/html').querySelector('#draft').dataset.state);
                             const persisted=stored.captions.speakerOrder[target-1]==='話者2'&&stored.captions.rows[0].speaker==='話者2';
                             keep.speaker=originalSpeaker;track.rows.splice(1);refreshCueList();rebuildLiveCues();saveDraft();
-                            assigned&&stable&&typingIgnored&&imeIgnored&&persisted
+                            el('resetPanels').click();
+                            settings&&filtered&&chip&&stored.studioLayout.list===46&&
+                                assigned&&stable&&typingIgnored&&imeIgnored&&persisted
                         """)
                         if not shortcuts_ok:
                             raise RuntimeError("数字キーの話者適用・入力中の無効化・対応番号の保存を確認できませんでした。")
@@ -344,6 +366,7 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         if not dock_ok:
                             raise RuntimeError("字幕欄の下部固定またはメンバー登録を確認できませんでした。")
                         geometry_ok = window.evaluate_js("""
+                            el('introTab').click();
                             document.querySelector('h1').textContent='長い動画タイトル'.repeat(40);
                             const rect=id=>el(id).getBoundingClientRect();
                             ['75%','100%','150%','200%'].every(value=>{

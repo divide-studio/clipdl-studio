@@ -158,36 +158,12 @@ def bridge_command(path, studio, script):
             '--analysis', wsl_path(path)]
 
 
-def review_in_codex(path, studio, progress, *, model='gpt-6.1-sol', reasoning_effort='medium'):
-    command = bridge_command(path, studio, 'review-downloader-analysis.py')
+def review_in_codex(path, progress, *, model='gpt-6.1-sol', reasoning_effort='medium'):
+    from clip_downloader.codex_review_bridge import review, run_codex
     from clip_downloader.codex_settings import review_options
     options = review_options(model, reasoning_effort)
-    command[3] = wsl_path(Path(__file__).with_name('codex_review_bridge.py'))
-    command.extend(['--model', options['model'], '--reasoning-effort', options['reasoning_effort']])
-    result = None
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding='utf-8', errors='replace',
-                          creationflags=subprocess.CREATE_NO_WINDOW) as process:
-        for line in process.stdout:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict):
-                continue
-            if event.get('type') == 'progress':
-                progress(event['text'])
-            elif event.get('type') in ('done', 'error'):
-                result = event
-        code = process.wait()
-    if not result or result.get('type') != 'done' or code:
-        raise RuntimeError((result or {}).get('text') or 'Codex連携を実行できません。WSLとStudioの配置を確認してください。')
-    report = result.get('report', '')
-    match = re.fullmatch(r'/mnt/([a-z])/(.+)', report)
-    if not match:
-        raise ValueError('修正レポートの保存先がWindowsドライブではありません。')
-    result['report'] = match[1].upper() + ':\\' + match[2].replace('/', '\\')
-    return result
+    return review(Path(path), runner=lambda rows, folder: run_codex(rows, folder, **options),
+                  progress=progress)
 
 
 def open_in_studio(path, studio=STUDIO):
@@ -486,14 +462,13 @@ class AnalysisHistory:
         self.open_button.configure(state='disabled')
         self.review_button.configure(state='disabled')
         self.action_message('Codexで日本語チェックを開始します。処理中は対象字幕の編集を控えてください。')
-        studio = self.studio_location.get().strip()
 
         def work():
             try:
-                result = review_in_codex(row['path'], studio,
+                result = review_in_codex(row['path'],
                                         lambda text: self.events.put(('review_progress', text)), **options)
                 self.events.put(('review_done', row['path'], result, None))
-            except (OSError, ValueError, RuntimeError) as error:
+            except Exception as error:  # noqa: BLE001 - always release UI on worker failure.
                 self.events.put(('review_done', row['path'], None, str(error)))
         threading.Thread(target=work, daemon=True).start()
 

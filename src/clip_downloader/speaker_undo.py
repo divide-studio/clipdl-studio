@@ -25,7 +25,7 @@ function undoSpeakerAssignment(){
   if(item.had)item.row.speaker=item.before;else delete item.row.speaker;
  }
  const row=changes.some(item=>item.row===entry.selected)?entry.selected:changes[0].row;
- if(!visibleCue(row))el('unassignedOnly').checked=false;
+ if(!visibleCue(row))revealCue(row);
  cueIndex=track.rows.indexOf(row);leaveInline();
  refreshCueList(true);rebuildLiveCues();saveDraft();
  el('row'+cueIndex)?.focus({preventScroll:true});el('row'+cueIndex)?.scrollIntoView({block:'nearest'});

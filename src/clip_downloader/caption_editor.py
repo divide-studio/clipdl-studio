@@ -12,6 +12,7 @@ CONTROLS = '''
 <label>位置 <select id="placement"><option value="bottom">下</option><option value="top">上</option></select></label>
 <label>文字サイズ <select id="captionSize"><option value="26">小</option><option value="34">標準</option><option value="44">大</option></select></label><label><input id="showIcons" type="checkbox">アイコンを表示</label><label title="オフにすると再生中のTLを編集対象として選択します"><input id="playbackPreviewOnly" type="checkbox">再生中TLは仮選択のみ</label><div class="cue-navigation"><button type="button" id="previousCue">前の字幕</button><button type="button" id="nextCue">次の字幕</button><button type="button" id="commentaryAtPlayhead">解説を追加</button></div></div>
 <div class="cue-panes"><section class="cue-pane"><div class="bulk-speakers">
+<label><input id="hideHiddenTL" type="checkbox">非表示TLを一覧から隠す</label>
 <label><input id="unassignedOnly" type="checkbox">話者未選択のみ</label>
 <label><input id="checkAll" type="checkbox">全選択</label>
 <input id="bulkName" list="speakerNames" maxlength="80" placeholder="話者名" aria-label="一括設定する話者">
@@ -75,7 +76,7 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 #cueList:empty::before{content:"右クリックで字幕を追加";display:block;padding:12px;color:#b9c3d1}
 #cueList{max-height:36vh;overflow:auto;box-sizing:border-box}
 #cueList .cue-row{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box}
-.bulk-speakers{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:4px;font-size:14px}
+.bulk-speakers{max-height:12dvh;overflow:auto;flex-shrink:0;display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:4px;font-size:14px}
 .bulk-speakers button,.bulk-speakers input{padding:2px 5px}.bulk-speakers select{max-width:100%}
 #captions input[type=checkbox]{width:auto}.cue-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px}.cue-hide{display:flex;align-items:center;white-space:nowrap;font-size:13px}.cue-hidden{border-style:dashed!important;color:#777!important}
 #inlineCue{grid-column:2}
@@ -327,6 +328,8 @@ el('toggle').onclick=()=>{if(outroActive){toggleOutro();return}if(document.body.
 
 const track=initial.captions || {mode:'off',position:'bottom',size:44,rows:[]};
 track.playbackPreviewOnly=track.playbackPreviewOnly!==false;
+track.hideHiddenTL=track.hideHiddenTL===true;
+el('hideHiddenTL').checked=track.hideHiddenTL;
 track.speakerPositions=Object.assign(Object.create(null),track.speakerPositions||{});
 let cueIndex=track.rows.length?0:-1;
 track.intro=track.intro||{title:'',ids:[]};
@@ -693,6 +696,7 @@ function refreshSpeakers(){
   el(id).replaceChildren(new Option('使用中の話者から選択',''),...used.map((n,i)=>new Option((i<9?(i+1)+': ':'')+n,n)));
   el(id).disabled=!used.length;
  }
+ renderSpeakers(used);
  el('speakerNames').replaceChildren(...Array.from(new Set([...Object.keys(catalog),...Object.keys(track.icons)])).sort().map(n=>new Option(n)));
  showSpeaker();
 }
@@ -709,11 +713,13 @@ async function loadCatalog(url){
   if(n && catalog[n] && (!track.icons[n] || track.icons[n]===defaultIcon(n)))track.icons[n]=catalog[n];
  }
  refreshSpeakers();
+ refreshTimelineIcons();
 }
 function cueLabel(row,i){
  return (i+1)+'. '+fmt(row.start)+'  '+(row.hidden?'【非表示】 ':'')+(row.commentary_only?'【解説】 ':'')+(row.speaker?'['+row.speaker+'] ':'')+(row.ja || row.en);
 }
 function updateFields(){
+ markSpeaker();
  el('previousCue').disabled=cueNeighbor(-1)<0;el('nextCue').disabled=cueNeighbor(1)<0;
  const row=track.rows[cueIndex];
  el('cueLegend').textContent=(row?.commentary_only?'選択中の解説':'選択中の字幕')+'（'+(row?cueIndex+1:0)+' / '+track.rows.length+'）';
@@ -755,7 +761,7 @@ function insertCueAt(index,commentary){
  const start=next&&gapStart>=next.start?next.start:gapStart;
  const end=Math.min(v.duration,next&&next.start>start?next.start:start+(commentary?3:1));
  if(!(end>start)){status.textContent='この位置には追加できる時間がありません。';return}
- track.rows.splice(index,0,{start,end,ja:'',en:'',...(commentary?{commentary_only:true}:{})});cueIndex=index;
+ track.rows.splice(index,0,{start,end,ja:'',en:'',...(commentary?{commentary_only:true}:{})});cueIndex=index;revealCue(track.rows[index]);
  enableCaptions();rebuildLiveCues();refreshCueList();saveDraft();
  el('row'+index).scrollIntoView({block:'nearest'});el('ja').focus();
 }
@@ -768,7 +774,12 @@ function insertionButtons(index){
  }
  return divider;
 }
-function visibleCue(row){return !el('unassignedOnly').checked||!row.speaker?.trim()}
+function visibleCue(row){return tlMatches(row)&&!(el('hideHiddenTL').checked&&row.hidden)&&(!el('unassignedOnly').checked||!row.speaker?.trim())}
+function revealCue(row){
+ if(!tlMatches(row))el('tlSearch').value='';
+ if(row.hidden){track.hideHiddenTL=false;el('hideHiddenTL').checked=false}
+ if(row.speaker?.trim())el('unassignedOnly').checked=false;
+}
 __TL_NAVIGATION__
 async function translateSelection(){
  const targets=Array.from(checkedRows).filter(row=>row.ja.trim()&&!row.en.trim()).map(row=>({
@@ -804,18 +815,20 @@ async function translateSelection(){
  }catch(error){status.textContent=error.message+'（反映済み '+saved+'件）'}finally{buttons.forEach(button=>button.disabled=false)}
 }
 el('translateEnglish').onclick=translateSelection;el('translateIntro').onclick=translateSelection;
+el('hideHiddenTL').onchange=()=>{track.hideHiddenTL=el('hideHiddenTL').checked;checkedRows.clear();refreshCueList();saveDraft()};
 el('unassignedOnly').onchange=()=>{checkedRows.clear();refreshCueList()};
 function refreshCueList(preserveEmpty=false){
  if(typeof refreshCodexChecks==='function')refreshCodexChecks();
  refreshIntro();
  leaveInline();
+ refreshSpeakers();
  const list=el('cueList');list.replaceChildren();
  for(const row of checkedRows){if(!visibleCue(row))checkedRows.delete(row)}
  if((!track.rows[cueIndex]&&!preserveEmpty)||(track.rows[cueIndex]&&!visibleCue(track.rows[cueIndex])))cueIndex=track.rows.findIndex(visibleCue);
  track.rows.forEach((row,i)=>{
   if(!visibleCue(row))return;
   const button=document.createElement('button');button.type='button';button.className='cue-row';
-  button.dataset.index=i;button.id='row'+i;button.classList.toggle('cue-hidden',!!row.hidden);button.textContent=cueLabel(row,i);button.setAttribute('aria-pressed',String(i===cueIndex));
+  button.dataset.index=i;button.id='row'+i;button.classList.toggle('cue-hidden',!!row.hidden);labelTL(button,row,i);button.setAttribute('aria-pressed',String(i===cueIndex));
   button.onclick=()=>{selectCue(i);checkedRows.add(row);check.checked=true;updateBulk()};
   button.ondblclick=()=>{
    selectCue(i);v.pause();leaveInline();
@@ -840,7 +853,7 @@ function refreshCueList(preserveEmpty=false){
   line.append(check,button,hiddenLabel);list.append(insertionButtons(i),line);
  });
  list.append(insertionButtons(track.rows.length));
- updateFields();refreshSpeakers();updateBulk();markPlaybackCue();
+ updateFields();updateBulk();markPlaybackCue();updateStudioCounts();
 }
 function updateBulk(){
  const count=checkedRows.size,all=el('checkAll'),visible=track.rows.filter(visibleCue);
@@ -876,7 +889,7 @@ el('iconFile').onchange=async event=>{
   const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');canvas.width=canvas.height=96;
   const side=Math.min(bitmap.width,bitmap.height);
   canvas.getContext('2d').drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,96,96);
-  bitmap.close();track.icons[name]=canvas.toDataURL('image/png').split(',')[1];showSpeaker();saveDraft();
+  bitmap.close();track.icons[name]=canvas.toDataURL('image/png').split(',')[1];refreshSpeakers();refreshTimelineIcons();saveDraft();
  }catch(err){status.textContent='画像を読み込めませんでした。'}
 };
 el('showIcons').checked=track.showIcons!==false;
@@ -887,12 +900,12 @@ for(const [id,key] of [['language','mode'],['placement','position'],['captionSiz
 }
 function updateEditedCueLabel(){
  const row=track.rows[cueIndex],button=el('row'+cueIndex);
- if(row&&button)button.textContent=cueLabel(row,cueIndex);
+ if(row&&button)labelTL(button,row,cueIndex);
 }
 for(const lang of ['ja','en']){
  el(lang).oninput=event=>{const row=track.rows[cueIndex];if(!row)return;row[lang]=el(lang).value;
  const inline=el('inline-'+lang);if(inline&&inline.value!==row[lang])inline.value=row[lang];
- if(!event.isComposing&&!captionComposing.size){const button=el('row'+cueIndex);if(button)button.textContent=cueLabel(row,cueIndex)}
+ if(!event.isComposing&&!captionComposing.size){const copy=el('row'+cueIndex)?.querySelector('.cue-copy');if(copy)copy.textContent=row.ja||row.en}
  queueCaptionEdit(event)};
 }
 for(const [id,key] of [['cueStart','start'],['cueEnd','end']]){
@@ -980,14 +993,14 @@ el('cueList').oncontextmenu=event=>{
  el('newCue').focus();
 };
 el('newCue').onclick=()=>{cueMenu.hidePopover();try{const [start,end]=bounds();
- track.rows.push({start,end,ja:'',en:''});cueIndex=track.rows.length-1;enableCaptions();rebuildLiveCues();
+ track.rows.push({start,end,ja:'',en:''});cueIndex=track.rows.length-1;revealCue(track.rows[cueIndex]);enableCaptions();rebuildLiveCues();
  refreshCueList();saveDraft();el('ja').focus()}catch(err){status.textContent=err.message}};
 function addCommentary(anchor){
  const start=anchor?anchor.start:Math.floor(v.currentTime*10)/10;
  const end=anchor?anchor.end:Math.min(start+3,v.duration);
  if(!(end>start)){status.textContent='動画の終了より前を選んでください。';return}
  track.rows.push({start,end,ja:'',en:'',commentary_only:true});
- cueIndex=track.rows.length-1;enableCaptions();rebuildLiveCues();refreshCueList();saveDraft();
+ cueIndex=track.rows.length-1;revealCue(track.rows[cueIndex]);enableCaptions();rebuildLiveCues();refreshCueList();saveDraft();
  el('row'+cueIndex).scrollIntoView({block:'nearest'});el('ja').focus();
 }
 el('commentaryAtPlayhead').onclick=()=>addCommentary(null);

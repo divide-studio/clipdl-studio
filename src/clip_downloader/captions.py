@@ -27,6 +27,8 @@ def caption_track(data):
         raise TypeError('アイコン表示の設定を確認してください。')
     if not isinstance(data.get('playbackPreviewOnly', True), bool):
         raise TypeError('TL追従の設定を確認してください。')
+    if not isinstance(data.get('hideHiddenTL', False), bool):
+        raise TypeError('非表示TLの一覧設定を確認してください。')
     points = data.get('thumbnail_reference_times', [])
     if (not isinstance(points, list) or len(points) > 100
             or any(type(t) not in (int, float) or not math.isfinite(t) or not 0 <= t <= 1e9 for t in points)):

@@ -3,6 +3,7 @@ SCRIPT = r"""
 var pendingCaptionEdit=false,captionEditTimer=null,captionListDirty=false;
 var captionComposing=new Set();
 function queueCaptionEdit(event,refreshList=false){
+ if(el('saveState'))el('saveState').textContent='編集中';
  pendingCaptionEdit=true;captionListDirty=captionListDirty||refreshList;
  clearTimeout(captionEditTimer);
  if(event?.isComposing||captionComposing.size)return;

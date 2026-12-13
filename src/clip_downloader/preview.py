@@ -13,7 +13,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from clip_downloader import codex_checks_ui, release_ui, scouting
+from clip_downloader import codex_checks_ui, release_ui, scouting, studio_design
 from clip_downloader.caption_editor import CONTROLS, SCRIPT
 from clip_downloader.captions import caption_sources, caption_track, import_rows, speaker_catalog
 from clip_downloader.characters import profile_aliases
@@ -107,11 +107,12 @@ function saveDraft(){
   const xhr=new XMLHttpRequest();
   xhr.open('POST','draft',false);
   xhr.setRequestHeader('Content-Type','application/json');
-  xhr.send(JSON.stringify({revision,ranges,selected,...(typeof codexReviewed!=='undefined'?{codexReviewed}:{}),...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?{topicTitle:track.intro.title}:initial.topicTitle!==undefined?{topicTitle:initial.topicTitle}:{}),...(initial.clipTopicsLoaded?{clipTopicsLoaded:true}:{}),...(typeof reviewState==='function'?reviewState():{}),...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
+  xhr.send(JSON.stringify({revision,ranges,selected,studioLayout:window.studioLayout,...(typeof codexReviewed!=='undefined'?{codexReviewed}:{}),...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?{topicTitle:track.intro.title}:initial.topicTitle!==undefined?{topicTitle:initial.topicTitle}:{}),...(initial.clipTopicsLoaded?{clipTopicsLoaded:true}:{}),...(typeof reviewState==='function'?reviewState():{}),...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
   if(xhr.status!==200)throw Error(xhr.responseText?JSON.parse(xhr.responseText).error:'アプリとの接続を確認してください。');
   revision=JSON.parse(xhr.responseText).revision;
+  if(document.getElementById('saveState'))el('saveState').textContent='✓ 保存済み';
   draft.textContent='';return true;
- }catch(err){draft.textContent='下書きを保存できませんでした。'+err.message;return false}
+ }catch(err){if(document.getElementById('saveState'))el('saveState').textContent='未保存';draft.textContent='下書きを保存できませんでした。'+err.message;return false}
 }
 zoom.onchange=()=>{applyZoom();saveDraft()};
 s.oninput=e.oninput=saveDraft;
@@ -246,8 +247,8 @@ header button{padding:4px 8px}
         page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
     if studio:
         page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
-        page = page.replace('<p id="status"', release_ui.HTML+'<p id="status"')
-    return page.replace('__CAPTION_SCRIPT__', SCRIPT+codex_checks_ui.SCRIPT+release_ui.SCRIPT if studio else 'const track=null;'+scouting.SCRIPT)
+        page = page.replace('<p id="status"', studio_design.STYLE+release_ui.HTML+'<p id="status"')
+    return page.replace('__CAPTION_SCRIPT__', SCRIPT+codex_checks_ui.SCRIPT+release_ui.SCRIPT+studio_design.SCRIPT if studio else 'const track=null;'+scouting.SCRIPT)
 
 
 class PreviewServer:
@@ -582,6 +583,14 @@ class PreviewServer:
                 or data['zoom'] not in ('75%', '100%', '125%', '150%', '200%')):
             raise ValueError('下書きの形式を確認してください。')
         fields = {k: data[k] for k in ('ranges', 'selected', 'start', 'end', 'zoom')}
+        if 'studioLayout' in data:
+            layout = data['studioLayout']
+            bounds = {'top': 25, 'list': 30, 'video': 28}
+            if not isinstance(layout, dict) or any(
+                    key not in bounds or type(value) is not int or not bounds[key] <= value <= 68
+                    for key, value in layout.items()):
+                raise ValueError('編集パネルのサイズが不正です。')
+            fields['studioLayout'] = layout
         if 'clipTopicsLoaded' in data:
             if not isinstance(data['clipTopicsLoaded'], bool):
                 raise ValueError('区間の読込状態が不正です。')

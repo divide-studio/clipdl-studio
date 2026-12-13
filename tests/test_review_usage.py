@@ -1,22 +1,15 @@
-import importlib.util
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from clip_downloader.analysis_history import metric_values, review_summary
 
 
 class ReviewUsageTests(unittest.TestCase):
     def bridge(self):
-        path = Path(__file__).parents[1] / 'src/clip_downloader/codex_review_bridge.py'
-        spec = importlib.util.spec_from_file_location('review_bridge', path)
-        module = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, {'fcntl': unittest.mock.Mock()}):
-            spec.loader.exec_module(module)
-        return module
+        from clip_downloader import codex_review_bridge
+        return codex_review_bridge
 
     def test_misquoted_before_is_preserved_without_losing_valid_fixes(self):
         bridge = self.bridge()

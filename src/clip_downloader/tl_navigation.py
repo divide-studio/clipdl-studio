@@ -19,8 +19,9 @@ function followPlayback(force=false){
  if(!force&&(captionComposing.size||document.activeElement?.closest('input,textarea,select,[contenteditable=true]')))return;
  if(!force&&i===followedCue)return;
  if(!visibleCue(track.rows[i])){
+  if(track.rows[i].hidden&&track.hideHiddenTL){if(force)status.textContent='このTLは非表示TLの絞り込み対象です。';return}
   if(!force)return;
-  el('unassignedOnly').checked=false;refreshCueList();
+  revealCue(track.rows[i]);refreshCueList();
  }
  followedCue=i;
  if(!track.playbackPreviewOnly){

@@ -563,6 +563,39 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         if not window.evaluate_js("el('referenceList').querySelectorAll('img').length===1"):
                             raise RuntimeError("サムネ参考一覧の復元を確認できませんでした。")
                         window.evaluate_js("el('closeReferences').click()")
+                        window.evaluate_js("""
+                            el('editView').click();
+                            track.rows=[{id:'marker',start:0,end:1,ja:'マーク',en:''}];
+                            cueIndex=0;refreshCueList();
+                            window.openSceneMenu=()=>el('row0').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+                            openSceneMenu();el('markHighlight').click();
+                            openSceneMenu();el('markThumbnail').click();
+                        """)
+                        wait_state("track.rows[0].thumbnailAt===0 && !!el('row0').querySelector('.sceneThumb')")
+                        if not window.evaluate_js("""
+                            const req=new XMLHttpRequest();req.open('GET',location.href,false);req.send();
+                            const stored=JSON.parse(new DOMParser().parseFromString(req.responseText,'text/html').querySelector('#draft').dataset.state);
+                            const saved=stored.captions.rows[0];
+                            refreshCueList();openSceneMenu();
+                            const both=el('markHighlight').checked&&el('markThumbnail').checked&&
+                              el('row0').querySelectorAll('.sceneMark').length===2&&referenceTimes().length===2;
+                            cueMenu.hidePopover();
+                            const camera=!!el('row0').querySelector('.sceneThumb svg');
+                            track.rows.push({start:1,end:2,ja:'カメラ',en:'',thumbnailAt:.5},
+                                            {start:2,end:3,ja:'注目',en:'',highlight:true});
+                            const shown=()=>Array.from(el('cueList').querySelectorAll('.cue-row'),n=>n.dataset.index).join(',');
+                            el('thumbnailOnly').click();const photos=shown()==='0,1';
+                            el('highlightOnly').click();const overlap=shown()==='0'&&el('filterToggle').textContent==='絞り込み中';
+                            el('thumbnailOnly').click();const stars=shown()==='0,2';
+                            el('thumbnailOnly').click();openSceneMenu();el('markThumbnail').click();
+                            const cleared=shown()===''&&cueIndex===-1;
+                            track.rows.splice(1);el('thumbnailOnly').click();el('highlightOnly').click();
+                            const kept=el('row0').querySelector('.sceneStar')&&!el('row0').querySelector('.sceneThumb');
+                            openSceneMenu();el('markHighlight').click();
+                            camera&&photos&&overlap&&stars&&cleared&&both&&kept&&saved.thumbnailAt===0&&saved.highlight&&!el('row0').querySelector('.sceneMark')&&
+                              referenceTimes().length===1&&referenceTimes()[0]===.5
+                        """):
+                            raise RuntimeError("TLのシーンマークと参考時刻の保存・解除を確認できませんでした。")
                         sidebar_ok = window.evaluate_js("""
                             zoom.value='100%';applyZoom();el('previewView').click();
                             track.mode='en';track.position='bottom';track.speakerPositions={};

@@ -73,7 +73,17 @@ def caption_track(data):
         if not isinstance(name, str) or len(name) > 80:
             raise ValueError('話者名が不正です。')
         icon_bytes(encoded)
+    reference_times = set(points)
     for row in rows:
+        if isinstance(row, dict) and not isinstance(row.get('highlight', False), bool):
+            raise TypeError('注目シーンの設定を確認してください。')
+        if isinstance(row, dict) and 'thumbnailAt' in row:
+            time = row['thumbnailAt']
+            if type(time) not in (int, float) or not math.isfinite(time) or not 0 <= time <= 1e9:
+                raise ValueError('サムネ参照シーンの時刻を確認してください。')
+            reference_times.add(time)
+            if len(reference_times) > 100:
+                raise ValueError('参考ポイントは100件までです。')
         if isinstance(row, dict) and not isinstance(row.get('hidden', False), bool):
             raise TypeError('字幕の非表示設定を確認してください。')
         if (not isinstance(row, dict)

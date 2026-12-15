@@ -58,6 +58,10 @@ body:not(.preview-mode) [data-tool][hidden],body.preview-mode #symbolBar,body.pr
 #cueList .cue-row{border:0;background:transparent;color:#202b35;outline:0;padding:4px 0;font-size:15px;line-height:1.45}
 #cueList .cue-row:focus-visible{outline:1px solid #58ac98;outline-offset:0}
 #cueList .playback-current::before{content:"▶ ";font-size:12px;color:#1972c6}
+#cueList .sceneMark{display:inline-block;padding:1px 5px;margin-right:5px;border-radius:5px;font-size:12px;font-weight:600}
+#cueList .sceneThumb svg{display:block;width:17px;height:17px}
+#cueList .sceneThumb{vertical-align:middle;padding:2px 5px;background:#e7f0ff;color:#2059aa}
+#cueList .sceneStar{background:#fff2cd;color:#875004}
 #cueList .cue-row.pending::after{content:" 要確認";color:#986009;font-size:12px;font-weight:bold}
 #cueList .cue-hide{opacity:0;color:#65717e}
 #cueList .cue-line:is(:hover,:focus-within,:has(.cue-hidden)) .cue-hide{opacity:1}
@@ -138,7 +142,17 @@ function tlIcon(name){
 }
 function labelTL(button,row,i){
  const span=(cls,text)=>{const node=document.createElement('span');node.className=cls;node.textContent=text;return node};
- button.replaceChildren(span('cue-meta',(i+1)+'  '+fmt(row.start)),tlIcon(row.speaker),
+ const marks=[];
+ if(row.thumbnailAt!=null){
+  const badge=span('sceneMark sceneThumb','');
+  badge.title='サムネ参照シーン '+fmt(row.thumbnailAt);
+  badge.setAttribute('role','img');badge.setAttribute('aria-label',badge.title);
+  badge.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">'+
+   '<path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>';
+  marks.push(badge);
+ }
+ if(row.highlight)marks.push(span('sceneMark sceneStar','★ 注目'));
+ button.replaceChildren(span('cue-meta',(i+1)+'  '+fmt(row.start)),...marks,tlIcon(row.speaker),
   span('cue-name',(row.hidden?'非表示 ':'')+(row.commentary_only?'解説 ': '')+(row.speaker||'')),
   span('cue-copy',row.ja||row.en));
  button.title=cueLabel(row,i);
@@ -148,7 +162,7 @@ function updateStudioCounts(){
  if(!el('tlCount'))return;
  const rows=track.rows;
  el('tlCount').textContent='TL '+rows.filter(visibleCue).length+' / '+rows.length;
- el('filterToggle').textContent=el('hideHiddenTL').checked||el('unassignedOnly').checked?'絞り込み中':'絞り込み';
+ el('filterToggle').textContent=el('tlFilters').querySelector('input:checked')?'絞り込み中':'絞り込み';
  el('tlStats').textContent='話者未設定 '+rows.filter(r=>!r.speaker&&!r.commentary_only).length+
   ' 件　　要確認 '+(window.pendingCount||0)+' 件　　非表示 '+rows.filter(r=>r.hidden).length+' 件';
 }
@@ -200,7 +214,7 @@ function setupStudio(){
   '<input type="search" id="tlSearch" placeholder="字幕・話者を検索" aria-label="字幕・話者を検索">'+
   '<button id="filterToggle" popovertarget="tlFilters">絞り込み</button><div id="tlFilters" popover></div></div>');
  const filters=el('tlFilters');
- filters.append(el('hideHiddenTL').parentElement,el('unassignedOnly').parentElement);
+ for(const id of ['hideHiddenTL','unassignedOnly','thumbnailOnly','highlightOnly'])filters.append(el(id).parentElement);
  el('translateEnglish').title='チェックしたTLとイントロの空欄を英語化';
  document.querySelector('.tlHead').append(el('translateEnglish'));
  let searchTimer;

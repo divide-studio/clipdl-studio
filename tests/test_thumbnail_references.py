@@ -50,7 +50,8 @@ class ThumbnailReferenceTests(unittest.TestCase):
                 other = root / 'other.mp4'
                 other.write_bytes(source.read_bytes())
                 self.assertNotEqual(reference_folder(other, directory), reference_folder(source, directory))
-                track = {'mode': 'both', 'position': 'bottom', 'size': 44, 'rows': [],
+                track = {'mode': 'both', 'position': 'bottom', 'size': 44, 'rows': [
+                    {'start': 0, 'end': 1, 'ja': 'TL', 'en': '', 'thumbnailAt': 0, 'highlight': True}],
                          'thumbnail_reference_times': [.5]}
                 state = {'revision': 0, 'ranges': [], 'selected': -1, 'start': '0', 'end': '2',
                          'zoom': '100%', 'captions': track}
@@ -61,6 +62,7 @@ class ThumbnailReferenceTests(unittest.TestCase):
             server = PreviewServer(db)
             try:
                 self.assertEqual(server.load_draft(key)['captions']['thumbnail_reference_times'], [.5])
+                self.assertEqual(server.load_draft(key)['captions']['rows'], track['rows'])
                 self.assertTrue(Path(result['path']).is_file())
             finally:
                 server.close()

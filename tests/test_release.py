@@ -63,6 +63,9 @@ class ReleaseTests(unittest.TestCase):
             record = {'path': str(source), 'directory': temp, 'draft_key': 'source', 'source_url': '', 'title': 'Test'}
             data = {'captions': track(), 'ranges': [[1, 6]]}
             key = snapshot(record, data)[0]
+            data['captions']['rows'][0].update(thumbnailAt=1, highlight=True)
+            self.assertEqual(snapshot(record, data)[0], key)
+            self.assertTrue(data['captions']['rows'][0]['highlight'])
             data['captions']['rows'][0]['en'] = 'Edited'
             self.assertNotEqual(snapshot(record, data)[0], key)
             manager = ReleaseManager(record)

@@ -14,13 +14,18 @@ CONTROLS = '''
 <div class="cue-panes"><section class="cue-pane"><div class="bulk-speakers">
 <label><input id="hideHiddenTL" type="checkbox">非表示TLを一覧から隠す</label>
 <label><input id="unassignedOnly" type="checkbox">話者未選択のみ</label>
+<label><input id="thumbnailOnly" type="checkbox">サムネ参照シーンのみ</label>
+<label><input id="highlightOnly" type="checkbox">注目シーンのみ</label>
 <label><input id="checkAll" type="checkbox">全選択</label>
 <input id="bulkName" list="speakerNames" maxlength="80" placeholder="話者名" aria-label="一括設定する話者">
 <select id="bulkUsed" aria-label="一括設定の使用中の話者"></select>
 <button id="translateEnglish">選択TL・イントロを英語化</button><button id="applySpeaker" disabled>選択した字幕に適用</button></div><div id="speakerShortcutHint" style="font-size:12px;max-height:3em;overflow:auto;overflow-wrap:anywhere" aria-label="話者の数字キー対応"></div><div id="cueList" role="group" aria-label="字幕一覧" tabindex="0"></div>
 <div id="cueMenu" popover aria-label="字幕の操作">
 <details id="cueSpeakerMenu"><summary>この動画の話者</summary><div id="cueSpeakerChoices" role="group" aria-label="この動画の話者"></div></details>
-<button id="newCue">字幕を追加</button><button id="newCommentary">解説を追加</button><button id="removeCue">この字幕を削除</button></div>
+<div id="sceneChecks">
+<label><input id="markThumbnail" type="checkbox">サムネ参照シーン</label>
+<label><input id="markHighlight" type="checkbox">注目シーン</label>
+</div><button id="newCue">字幕を追加</button><button id="newCommentary">解説を追加</button><button id="removeCue">この字幕を削除</button></div>
 </section><div id="fieldHome"><fieldset id="cueFields"><legend id="cueLegend">選択中の字幕</legend>
 <label>話者 <input id="speaker" maxlength="80" list="speakerNames" placeholder="未割当"></label><datalist id="speakerNames"></datalist>
 <label>この動画の話者<select id="usedSpeaker"></select></label>
@@ -66,6 +71,9 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 .intro-count{font-size:12px;color:#b9c3d1}.intro-count[data-over=true]{color:#ff8585}
 
 #cueMenu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid #596477;border-radius:6px;background:#ffffff}
+#sceneChecks{border-block:1px solid #e5e7eb;margin:4px 0;padding:4px 0}
+#sceneChecks label{display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px;border-radius:6px}
+#sceneChecks label:hover{background:#edf6f3}
 #cueMenu button{display:block;width:100%;text-align:left}
 #cueSpeakerMenu summary{cursor:pointer;padding:5px 8px;list-style:none;border-radius:6px}
 #cueSpeakerMenu summary::after{content:" ▸"}#cueSpeakerMenu[open] summary::after{content:" ▾"}
@@ -396,16 +404,31 @@ function refreshPreviewSidebar(force=false){
 }
 onVideo('timeupdate',()=>refreshPreviewSidebar());onVideo('seeked',()=>refreshPreviewSidebar());
 
+function referenceTimes(){
+ const marked=track.rows.filter(r=>r.thumbnailAt!=null).map(r=>r.thumbnailAt);
+ return [...new Set([...track.thumbnail_reference_times,...marked])].sort((a,b)=>a-b);
+}
+async function captureScene(time){
+ const response=await fetch('thumbnail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time})});
+ const result=await response.json();if(!response.ok)throw Error(result.error);
+ return result;
+}
 function refreshReferences(){
  const list=el('referenceList');list.replaceChildren();
- for(const time of track.thumbnail_reference_times){
+ for(const time of referenceTimes()){
   const item=document.createElement('div'),seek=document.createElement('button'),remove=document.createElement('button'),img=document.createElement('img');
   img.src='thumbnail/'+time.toFixed(2);img.alt='サムネ参考 '+fmt(time);img.loading='lazy';
   img.onerror=()=>{img.alt='画像が見つかりません。同じ時刻で再保存できます。'};
   seek.textContent=fmt(time);seek.onclick=()=>{v.pause();stopAt=null;v.currentTime=time;el('referenceTime').value=time};
   remove.textContent='登録を削除';remove.onclick=()=>{
    const previous=track.thumbnail_reference_times;track.thumbnail_reference_times=previous.filter(t=>t!==time);
-   if(!saveDraft()){track.thumbnail_reference_times=previous;el('referenceStatus').textContent=draft.textContent;return}
+   const marked=track.rows.filter(r=>r.thumbnailAt===time);
+   for(const row of marked)delete row.thumbnailAt;
+   if(!saveDraft()){
+    for(const row of marked)row.thumbnailAt=time;
+    track.thumbnail_reference_times=previous;el('referenceStatus').textContent=draft.textContent;return;
+   }
+   if(marked.length)refreshCueList();
    refreshReferences();el('referenceStatus').textContent='登録を削除しました。保存済みPNGは残しています。';
   };
   item.append(img,seek,remove);list.append(item);
@@ -424,12 +447,11 @@ el('captureReference').onclick=async()=>{
  try{
   const raw=el('referenceTime').value;if(!raw.trim())throw Error('時刻を入力してください。');
   let time=Number(raw);if(!Number.isFinite(time)||time<0||time>=v.duration)throw Error('動画内の時刻を指定してください。');
-  const existing=track.thumbnail_reference_times.find(t=>Math.abs(t-time)<=.25);
+  const existing=referenceTimes().find(t=>Math.abs(t-time)<=.25);
   if(existing!==undefined)time=existing;
-  if(existing===undefined&&track.thumbnail_reference_times.length>=100)throw Error('参考ポイントは100件までです。');
+  if(existing===undefined&&referenceTimes().length>=100)throw Error('参考ポイントは100件までです。');
   el('referenceStatus').textContent='参考画像を保存中…';
-  const response=await fetch('thumbnail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({time})});
-  const result=await response.json();if(!response.ok)throw Error(result.error);
+  const result=await captureScene(time);
   const previous=track.thumbnail_reference_times;
   track.thumbnail_reference_times=[...new Set([...previous,result.time])].sort((a,b)=>a-b);
   el('referencePath').textContent=result.path;
@@ -774,8 +796,15 @@ function insertionButtons(index){
  }
  return divider;
 }
-function visibleCue(row){return tlMatches(row)&&!(el('hideHiddenTL').checked&&row.hidden)&&(!el('unassignedOnly').checked||!row.speaker?.trim())}
+function visibleCue(row){
+ return (!el('thumbnailOnly').checked||row.thumbnailAt!=null)&&
+  (!el('highlightOnly').checked||row.highlight===true)&&
+  !(el('hideHiddenTL').checked&&row.hidden)&&
+  (!el('unassignedOnly').checked||!row.speaker?.trim())&&tlMatches(row);
+}
 function revealCue(row){
+ if(row.thumbnailAt==null)el('thumbnailOnly').checked=false;
+ if(!row.highlight)el('highlightOnly').checked=false;
  if(!tlMatches(row))el('tlSearch').value='';
  if(row.hidden){track.hideHiddenTL=false;el('hideHiddenTL').checked=false}
  if(row.speaker?.trim())el('unassignedOnly').checked=false;
@@ -816,7 +845,9 @@ async function translateSelection(){
 }
 el('translateEnglish').onclick=translateSelection;el('translateIntro').onclick=translateSelection;
 el('hideHiddenTL').onchange=()=>{track.hideHiddenTL=el('hideHiddenTL').checked;checkedRows.clear();refreshCueList();saveDraft()};
-el('unassignedOnly').onchange=()=>{checkedRows.clear();refreshCueList()};
+for(const id of ['unassignedOnly','thumbnailOnly','highlightOnly']){
+ el(id).onchange=()=>{checkedRows.clear();refreshCueList()};
+}
 function refreshCueList(preserveEmpty=false){
  if(typeof refreshCodexChecks==='function')refreshCodexChecks();
  refreshIntro();
@@ -951,6 +982,60 @@ el('playCueEnd').onclick=()=>auditionCue(true);
 function enableCaptions(){if(track.mode==='off'){track.mode='both';el('language').value='both'}}
 const cueMenu=el('cueMenu');
 let menuCue=null;
+const capturingScenes=new WeakSet();
+function syncSceneChecks(){
+ el('sceneChecks').hidden=!menuCue;
+ el('markHighlight').checked=!!menuCue?.highlight;
+ el('markThumbnail').checked=menuCue?.thumbnailAt!=null;
+ el('markThumbnail').disabled=capturingScenes.has(menuCue);
+}
+function saveSceneMark(row,key,value){
+ const index=track.rows.indexOf(row);
+ if(index<0)return;
+ const old=row[key];
+ if(value==null)delete row[key];else row[key]=value;
+ if(!saveDraft()){
+  if(old===undefined)delete row[key];else row[key]=old;
+  syncSceneChecks();return;
+ }
+ const node=el('row'+index);
+ if(Boolean(node)!==visibleCue(row)){
+  if(index===cueIndex&&!visibleCue(row)){
+   let next=index+1;
+   while(next<track.rows.length&&!visibleCue(track.rows[next]))next++;
+   cueIndex=next<track.rows.length?next:track.rows.findLastIndex(visibleCue);
+  }
+  refreshCueList();
+  el('row'+cueIndex)?.scrollIntoView({block:'nearest'});
+ }else if(node)labelTL(node,row,index);
+ if(el('referenceDialog').open)refreshReferences();
+}
+el('markHighlight').onchange=event=>{
+ cueMenu.hidePopover();
+ if(menuCue)saveSceneMark(menuCue,'highlight',event.target.checked||null);
+};
+el('markThumbnail').onchange=async event=>{
+ const row=menuCue;cueMenu.hidePopover();
+ if(!row||capturingScenes.has(row))return;
+ if(!event.target.checked){saveSceneMark(row,'thumbnailAt',null);return}
+ const start=row.start;
+ capturingScenes.add(row);
+ try{
+  const time=Math.round(start*100)/100;
+  const checkLimit=t=>{
+   const times=referenceTimes();
+   if(times.length>=100&&!times.includes(t))throw Error('参考ポイントは100件までです。');
+  };
+  checkLimit(time);
+  status.textContent='サムネ参照シーンを保存中…';
+  const result=await captureScene(time);
+  if(!track.rows.includes(row)||row.start!==start)throw Error('対象TLが変更されました。もう一度指定してください。');
+  checkLimit(result.time);
+  saveSceneMark(row,'thumbnailAt',result.time);
+  status.textContent=row.thumbnailAt===result.time?'サムネ参照シーンを保存しました。 '+fmt(result.time):'';
+ }catch(error){status.textContent=error.message}
+ finally{capturingScenes.delete(row);syncSceneChecks()}
+};
 function refreshCueSpeakerMenu(){
  const menu=el('cueSpeakerMenu'),choices=el('cueSpeakerChoices'),names=currentSpeakerOrder();
  menu.open=false;choices.replaceChildren();
@@ -983,6 +1068,7 @@ el('cueList').oncontextmenu=event=>{
  event.preventDefault();
  const button=event.target.closest('.cue-row');
  menuCue=button?track.rows[Number(button.dataset.index)]:null;
+ syncSceneChecks();
  refreshCueSpeakerMenu();
  el('removeCue').disabled=!menuCue;
  el('removeCue').textContent=menuCue?.commentary_only?'この解説を削除':'この字幕を削除';

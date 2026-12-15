@@ -57,6 +57,9 @@ def snapshot(record, data):
     if not track or track['mode'] == 'off':
         raise ValueError('字幕を表示する設定にしてください。')
     track.pop('thumbnail_reference_times', None)
+    for row in track['rows']:
+        row.pop('thumbnailAt', None)
+        row.pop('highlight', None)
     pairs = data['ranges']
     if not isinstance(pairs, list) or not pairs or any(not isinstance(p, list) or len(p) != 2 for p in pairs):
         raise ValueError('書き出し区間を確認してください。')

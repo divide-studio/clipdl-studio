@@ -255,6 +255,9 @@ class Application:
         ttk.Button(codex_box, text="保存", command=self.save_codex_options).grid(row=0, column=2, rowspan=2)
         self.codex_status = tk.StringVar()
         ttk.Label(codex_box, textvariable=self.codex_status).grid(row=2, column=0, columnspan=3, sticky="w")
+        self.manual = None
+        ttk.Button(appearance, text="note操作マニュアル", command=self.open_manual).grid(
+            row=5, column=0, columnspan=3, sticky="w", pady=8)
         self.analysis_history.review_options = lambda: dict(self.codex_review)
         self.operation_history = OperationHistory(self.notebook,
             settings_file().with_name("operation-history.db"), self.reopen_operation)
@@ -269,6 +272,18 @@ class Application:
         root.after(150, self.poll)
         self.notebook.select(self.calendar.frame)
         self.restore_downloads()
+
+    def open_manual(self):
+        from tkinter import messagebox
+
+        from clip_downloader.note_manual import ManualEditor
+        if self.manual and self.manual.window.winfo_exists():
+            self.manual.window.lift()
+            return
+        try:
+            self.manual = ManualEditor(self.root, settings_file().with_name("note-manual.json"))
+        except (OSError, TypeError, ValueError):
+            messagebox.showerror("note操作マニュアル", "保存した原稿を読み込めません。", parent=self.root)
 
     def show_usage_notice(self):
         from clip_downloader.usage_notice import UsageNotice
@@ -654,6 +669,8 @@ class Application:
 
     def close(self):
         from tkinter import messagebox
+        if self.manual and self.manual.window.winfo_exists() and not self.manual.close():
+            return
         if self.downloads.busy or self.analysis.queue.busy:
             if not messagebox.askyesno("終了", "実行中の処理を停止して終了しますか？"):
                 return

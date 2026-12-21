@@ -74,6 +74,8 @@ Googleアカウントの接続、範囲クリップ、文字起こし、Studio�
 
 ## 開発・検証
 
+[リニューアル計画と進捗](docs/renewal.md)に、Phase 1〜5の目的、実装状況、別のPCで開発を再開する手順をまとめています。
+
 Windows版uv・Gitを使います。Python 3.12と依存は `.venv` に分離し、WSLと共有しません。
 
 ```powershell

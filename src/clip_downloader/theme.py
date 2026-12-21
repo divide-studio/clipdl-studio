@@ -12,6 +12,14 @@ BORDER = '#dddddf'
 SELECT = '#dcece5'
 
 
+def size_dialog(window, width, height):
+    scale = window.winfo_fpixels('1i') / 96
+    width = min(round(width * scale), window.winfo_screenwidth() - round(40 * scale))
+    height = min(round(height * scale), window.winfo_screenheight() - round(100 * scale))
+    window.geometry(f'{width}x{height}')
+    window.minsize(min(width, round(790 * scale)), min(height, round(460 * scale)))
+
+
 def apply_theme(root):
     style = ttk.Style(root)
     style.theme_use('clam')
@@ -86,6 +94,14 @@ def apply_theme(root):
         ('Button.padding', {'sticky': 'nsew', 'children': [('Button.label', {'sticky': 'nsew'})]})]})])
     style.configure('TButton', padding=(10, 6), anchor='center', foreground=TEXT)
     style.map('TButton', foreground=[('disabled', '#777777')])
+    style.configure('Primary.TButton', foreground='white', padding=('12p', '6p'))
+    style.element_create('Primary.fill', 'image', tile('#08755f', '#08755f'),
+                         ('disabled', disabled), ('pressed', tile('#064d40', '#064d40')),
+                         ('active', tile('#096550', '#096550')), border=radius, sticky='nsew')
+    style.layout('Primary.TButton', [('Primary.fill', {'sticky': 'nsew', 'children': [
+        ('Button.padding', {'sticky': 'nsew', 'children': [('Button.label', {'sticky': 'nsew'})]})]})])
+    style.layout('Main.TNotebook.Tab', [])
+    style.configure('Main.TNotebook', tabmargins=0)
     gap = max(4, root.winfo_pixels('3p'))
     tab_normal = tile(FIELD, BORDER, gap)
     tab_hover = tile('#eeeeef', '#c7c7ca', gap)

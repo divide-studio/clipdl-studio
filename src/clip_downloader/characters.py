@@ -59,6 +59,7 @@ class CharacterEditor:
         self.key = None
         self.icon = ''
         self.list = ttk.Treeview(self.frame, show='tree', height=10)
+        self.list.column('#0', width=parent.winfo_pixels('145p'))
         self.list.grid(row=0, column=0, rowspan=7, sticky='ns', padx=(0, 12))
         self.list.bind('<<TreeviewSelect>>', self.select)
         self.fields = {}

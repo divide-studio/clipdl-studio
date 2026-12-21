@@ -30,8 +30,8 @@ class UsageNotice:
         self.acknowledge = acknowledge
         self.window = tk.Toplevel(parent)
         self.window.title("利用上の注意・免責事項 — ClipDL Studio")
-        self.window.geometry("820x680")
-        self.window.minsize(540, 360)
+        from clip_downloader.theme import size_dialog
+        size_dialog(self.window, 820, 640)
         self.window.transient(parent)
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(0, weight=1)

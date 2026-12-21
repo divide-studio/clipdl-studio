@@ -95,13 +95,13 @@ def run_local_clip(request, emit, cancel=None):
         begin = max(0, intervals[0][0]-4)
         opening.append((begin, min(duration, begin+4)))
     intervals = opening + intervals
-    music = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/opening-bgm.ogg'
-    from clip_downloader.outro import DURATION, VOLUME, card, music_path
+    from clip_downloader.outro import DURATION, VOLUME, card, intro_music_path, music_path
+    music = intro_music_path()
     ending = bool((request.captions or {}).get('outro', False))
     if ending and not music_path().is_file():
-        raise ValueError('アウトロの音源が見つかりません。Windowsのassets/outro-jingle.mp3を確認してください。')
+        raise ValueError('アウトロの音源が見つかりません。設定でアウトロ音源を登録してください。')
     if opening and not music.is_file():
-        raise ValueError('イントロBGMが見つかりません。')
+        raise ValueError('設定でイントロBGMを登録してください。')
     if not opening and ending:
         music = music_path()
     has_music = (bool(opening) and music.is_file()) or ending
@@ -112,8 +112,6 @@ def run_local_clip(request, emit, cancel=None):
                                check=False, timeout=30,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         has_audio = 'Audio:' in probe.stderr
-    if opening and not has_music:
-        raise ValueError('イントロBGMが見つかりません。Studioの音源を設定してください。')
     total = sum(end - start for start, end in intervals) + (DURATION if ending else 0)
     if any(start >= duration or end > duration + 0.05 for start, end in intervals):
         raise ValueError(f"指定範囲が動画の長さ（{duration:.2f}秒）を超えています。")

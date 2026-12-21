@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from tkinter import Menu, StringVar, filedialog, messagebox, ttk
 
-STUDIO = '/home/miki/project/my-work/vtuber-clip-studio'
+STUDIO = ''
 
 
 def wsl_path(path):
@@ -223,7 +223,7 @@ def display_values(row):
         created = '不明'
     start, end = row['range']
     return (row.get('title') or Path(row['source_file']).name, f'{start:g}〜{end:g}', row['count'], elapsed,
-            created, 'Studioで開く', row.get('review_status', '未チェック'), *metric_values(row.get('review_metrics')))
+            created, '外部Studio', row.get('review_status', '未チェック'), *metric_values(row.get('review_metrics')))
 
 
 class AnalysisHistory:
@@ -257,7 +257,9 @@ class AnalysisHistory:
         review_actions.pack(fill='x', pady=(8, 0))
         ttk.Button(actions, text='再読み込み', command=self.reload).pack(side='left')
         ttk.Button(actions, text='解析・Studioデータを開く', command=self.choose).pack(side='left', padx=8)
-        self.open_button = ttk.Button(actions, text='Studioで開く', command=self.open_selected)
+        if open_clip_studio:
+            ttk.Button(actions, text='字幕を編集', style='Primary.TButton', command=self.edit_selected).pack(side='left')
+        self.open_button = ttk.Button(actions, text='外部Studio (WSL)', command=self.open_selected)
         self.open_button.pack(side='left')
         self.reviewing = False
         self.review_options = dict
@@ -274,12 +276,13 @@ class AnalysisHistory:
                                   show='headings', selectmode='browse')
         for key, name, width in (('title', '動画', 270), ('range', '範囲（秒）', 110),
                                  ('count', '字幕数', 65), ('elapsed', '解析時間', 85),
-                                 ('date', '完了日時', 170), ('open', '操作', 100), ('review', 'Codexチェック', 170),
+                                 ('date', '完了日時', 170), ('open', '操作', 110), ('review', 'Codexチェック', 170),
                                  ('tokens', 'チェックトークン数', 145),
                                  ('quota', '消費％（参考）', 170),
                                  ('review_time', 'チェック時間', 110)):
             self.table.heading(key, text=name)
-            self.table.column(key, width=width, minwidth=70)
+            pixels = self.frame.winfo_pixels(f'{width * .75}p')
+            self.table.column(key, width=pixels, minwidth=pixels if key != 'title' else 160)
         horizontal = ttk.Scrollbar(holder, orient='horizontal', command=self.table.xview)
         vertical = ttk.Scrollbar(holder, orient='vertical', command=self.table.yview)
         self.table.configure(xscrollcommand=horizontal.set, yscrollcommand=vertical.set)
@@ -375,7 +378,7 @@ class AnalysisHistory:
         self.menu.delete(0, 'end')
         for label, command, enabled in (
             ('Codexで日本語チェック・修正', lambda: self.review_selected(row, status), not busy),
-            ('Studioで開く', lambda: self.open_selected(row, status), not busy),
+            ('外部Studio (WSL)', lambda: self.open_selected(row, status), not busy),
             ('修正結果を開く', lambda: self.open_review_report(row, status), bool(row.get('review_report'))),
             ('結果フォルダを開く', lambda: self.open_folder(row, status), True),
             ('字幕付きMP4を書き出す', lambda: self.export_clip(row, status), self.export_clip is not None and not busy),
@@ -431,6 +434,13 @@ class AnalysisHistory:
         self.status.set(text)
         if self.action_status is not None and self.action_status is not self.status:
             self.action_status.set(text)
+
+    def edit_selected(self):
+        row = self.selected()
+        if row:
+            self.open_clip_studio(row)
+        else:
+            self.status.set('編集する解析結果を選択してください。')
 
     def open_selected(self, row=None, status=None):
         row = row or self.selected()
@@ -532,7 +542,7 @@ class AnalysisHistory:
                         self.table.selection_set(iid)
                 self.sync_review_report()
                 if not self.reviewing:
-                    self.status.set(error or f'{len(rows)}件（読めない結果 {skipped}件）— 行の「Studioで開く」をクリック')
+                    self.status.set(error or f'{len(rows)}件（読めない結果 {skipped}件）— 行を選択して字幕編集または外部Studioを開けます。')
             else:
                 _, url, error = event
                 self.opening = False

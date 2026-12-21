@@ -229,8 +229,8 @@ class ResearchTab:
         self.frame = ttk.Frame(notebook, padding=18)
         notebook.add(self.frame, text="リサーチ")
         self.frame.columnconfigure(0, weight=1)
-        self.frame.rowconfigure(3, weight=2)
-        self.frame.rowconfigure(5, weight=1)
+        self.frame.rowconfigure(3, weight=2, minsize=self.frame.winfo_pixels('88p'))
+        self.frame.rowconfigure(5, weight=1, minsize=self.frame.winfo_pixels('72p'))
         self.query = StringVar(value="ホロライブ")
         self.period = StringVar(value="直近30日")
         today = datetime.now(UTC).astimezone().date()
@@ -278,7 +278,7 @@ class ResearchTab:
         ttk.Label(self.date_controls, text="例：2023-01 〜 2023-03（月全体）／日付も指定可").pack(
             side="left")
         self.update_scope()
-        ttk.Label(self.frame, wraplength=920, textvariable=self.scope).grid(
+        ttk.Label(self.frame, wraplength=self.frame.winfo_pixels("560p"), textvariable=self.scope).grid(
             row=1, column=0, sticky="w", pady=8)
         actions = ttk.Frame(self.frame)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, 6))
@@ -307,7 +307,7 @@ class ResearchTab:
         self.evidence_button.pack(side="left")
         self.evidence_table.bind("<<TreeviewSelect>>", lambda _: self.evidence_button.configure(
             state="normal" if self.evidence_table.selection() else "disabled"))
-        ttk.Label(self.frame, textvariable=self.status, wraplength=920).grid(
+        ttk.Label(self.frame, textvariable=self.status, wraplength=self.frame.winfo_pixels("560p")).grid(
             row=7, column=0, sticky="w", pady=6)
         self.frame.bind("<Destroy>", self.destroyed)
 

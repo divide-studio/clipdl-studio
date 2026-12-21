@@ -7,20 +7,23 @@ import queue
 import re
 import secrets
 import sqlite3
+import subprocess
 import tempfile
 import threading
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from clip_downloader import codex_checks_ui, release_ui, scouting, studio_design
+from clip_downloader import codex_checks_ui, release_ui, scouting, studio_design, timeline
 from clip_downloader.caption_editor import CONTROLS, SCRIPT
 from clip_downloader.captions import caption_sources, caption_track, import_rows, speaker_catalog
 from clip_downloader.characters import profile_aliases
 from clip_downloader.local_clip import LocalClipRequest
+from clip_downloader.outro import intro_music_path, music_path
 from clip_downloader.release import ReleaseManager
 from clip_downloader.speaker_colors import COLORS
 from clip_downloader.thumbnail_references import capture_reference, reference_folder, reference_path
+from clip_downloader.waveform import PEAKS_PER_SECOND, WINDOW_SECONDS, waveform
 
 PAGE = r'''<!doctype html><html lang="ja"><meta charset="utf-8"><title>__SCREEN__</title>
 <style>
@@ -245,10 +248,12 @@ header button{padding:4px 8px}
         page = page.replace('<section class="editing">', '<section class="editing"><label>トピックタイトル <input id="topicTitle" maxlength="100" placeholder="この区間構成全体のタイトル・自動保存" style="width:32em;max-width:100%"></label><button id="applySavedTitles">結合済み動画にタイトルを適用</button><input id="topicName" type="hidden" data-live-title="true" maxlength="100">', 1)
         page = page.replace('<div class="video-tools">', scouting.HTML+'<div class="video-tools">')
         page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
-    if studio:
+        scripts = 'const track=null;' + scouting.SCRIPT
+    else:
         page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
-        page = page.replace('<p id="status"', studio_design.STYLE+release_ui.HTML+'<p id="status"')
-    return page.replace('__CAPTION_SCRIPT__', SCRIPT+codex_checks_ui.SCRIPT+release_ui.SCRIPT+studio_design.SCRIPT if studio else 'const track=null;'+scouting.SCRIPT)
+        page = page.replace('<p id="status"', studio_design.STYLE+release_ui.HTML+timeline.HTML+'<p id="status"')
+        scripts = SCRIPT + codex_checks_ui.SCRIPT + release_ui.SCRIPT + studio_design.SCRIPT + timeline.SCRIPT
+    return page.replace('__CAPTION_SCRIPT__', scripts)
 
 
 class PreviewServer:
@@ -288,6 +293,13 @@ class PreviewServer:
                 record, action = self.source()
                 if record is None:
                     self.send_error(404)
+                    return
+                if record['studio'] and re.fullmatch(r'waveform/[0-9]{1,6}', action):
+                    try:
+                        peaks = waveform(record['path'], int(action.split('/')[1]))
+                    except (OSError, subprocess.SubprocessError):
+                        peaks = []
+                    self.reply(200, peaks)
                     return
                 if action == 'release-status':
                     self.reply(200, owner.release(record).status())
@@ -340,6 +352,9 @@ class PreviewServer:
                             draft['codexReview'] = review_checks(record['caption_path'])
                             draft['speakerColors'] = COLORS
                             draft['characters'] = profile_aliases()
+                            draft['outroAvailable'] = music_path().is_file()
+                            draft['introAvailable'] = intro_music_path().is_file()
+                            draft['waveform'] = {'seconds': WINDOW_SECONDS, 'rate': PEAKS_PER_SECOND}
                         if record['initial_track'] is not None:
                             draft.setdefault('captions', record['initial_track'])
                     except (OSError, sqlite3.Error) as error:
@@ -376,13 +391,12 @@ class PreviewServer:
                     if not media.exists():
                         card(media)
                 elif action == 'outro-music':
-                    from clip_downloader.outro import music_path
                     media = music_path()
                     if not media.exists():
                         self.send_error(404)
                         return
                 elif action == 'intro-music':
-                    media = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/opening-bgm.ogg'
+                    media = intro_music_path()
                     if not media.is_file():
                         self.send_error(404)
                         return

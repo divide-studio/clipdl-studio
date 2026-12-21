@@ -65,11 +65,11 @@ def snapshot(record, data):
         raise ValueError('書き出し区間を確認してください。')
     request = LocalClipRequest(str(source), str(record['directory']), *pairs[0], ranges=tuple(map(tuple, pairs)), captions=track)
     request.validate()
-    music = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/opening-bgm.ogg'
+    from clip_downloader.outro import intro_music_path, music_path
+    music = intro_music_path()
     music_hash = file_digest(music) if track.get('intro', {}).get('ids') or intro_text(track, 'title').strip() else None
-    from clip_downloader.outro import music_path
     ending_hash = file_digest(music_path()) if track.get('outro') else None
-    return digest(['render-lines-v2-body-0.35-outro-v1', str(source.resolve()), stat.st_size, stat.st_mtime_ns, track, pairs, music_hash, ending_hash]), track, pairs
+    return digest(['outro-v2' if ending_hash else 'render-lines-v2-body-0.35-outro-v1', str(source.resolve()), stat.st_size, stat.st_mtime_ns, track, pairs, music_hash, ending_hash]), track, pairs
 
 
 def timeline(track, ranges, duration):

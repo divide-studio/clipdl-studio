@@ -240,7 +240,7 @@ class CalendarTab:
         self.config_button = ttk.Button(toolbar, text='チャンネル設定', command=self.configure)
         self.config_button.pack(side='right', padx=6)
         self.status = tk.StringVar(value='「チャンネル設定」で登録し、「配信情報を更新」を押してください。')
-        ttk.Label(self.frame, textvariable=self.status, wraplength=850).pack(fill='x')
+        ttk.Label(self.frame, textvariable=self.status, wraplength=self.frame.winfo_pixels('580p')).pack(fill='x')
         self.search_query = tk.StringVar()
         self.search_rows, self.search_tokens = {}, {}
         self.active_query = ''
@@ -262,7 +262,8 @@ class CalendarTab:
         for key, title, width in (('time', '配信・公開日時', 210), ('channel', 'チャンネル', 150),
                                   ('title', '動画タイトル', 650), ('status', '状態', 85)):
             self.search_table.heading(key, text=title)
-            self.search_table.column(key, width=width, minwidth=70, stretch=key == 'title')
+            pixels = self.frame.winfo_pixels(f'{width * .75}p')
+            self.search_table.column(key, width=pixels, minwidth=70, stretch=key == 'title')
         scroll = ttk.Scrollbar(self.search_panel, orient='vertical', command=self.search_table.yview)
         scroll.pack(side='right', fill='y')
         self.search_table.configure(yscrollcommand=scroll.set)
@@ -279,7 +280,7 @@ class CalendarTab:
         body.columnconfigure(1, weight=1)
         body.rowconfigure(1, weight=1)
         self.header = tk.Canvas(body, height=42, highlightthickness=0)
-        self.dates = tk.Canvas(body, width=86, highlightthickness=0, yscrollincrement=24)
+        self.dates = tk.Canvas(body, width=self.frame.winfo_pixels('75p'), highlightthickness=0, yscrollincrement=24)
         ttk.Label(body, text='日付 / 推し', anchor='center').grid(row=0, column=0, sticky='nsew')
         self.header.grid(row=0, column=1, sticky='ew')
         self.dates.grid(row=1, column=0, sticky='ns')
@@ -408,6 +409,7 @@ class CalendarTab:
         width = max(self.frame.winfo_pixels('150p'), self.canvas.winfo_width() // count)
         total_width = width * count
         line = font.nametofont('TkDefaultFont', root=self.frame).metrics('linespace')
+        date_width = int(self.dates.cget('width'))
         card_height = 5 * line + 20
         header_height = max(42, line + 20)
         self.header.configure(height=header_height, scrollregion=(0, 0, total_width, header_height))
@@ -427,10 +429,10 @@ class CalendarTab:
             max_cards = max((len(by_cell.get((date, c['id']), [])) for c in channels), default=0)
             height = max(line*3+16, max_cards * card_height + 12)
             background = '#e3f0e9' if date == today else '#ffffff'
-            self.dates.create_rectangle(0, y, 86, y+height, fill=background, outline='#dddddf')
+            self.dates.create_rectangle(0, y, date_width, y+height, fill=background, outline='#dddddf')
             suffix = '今日' if date == today else '明日' if date == last else ''
             label = f'{date.month}/{date.day} ({"月火水木金土日"[date.weekday()]})' + ('\n'+suffix if suffix else '')
-            self.dates.create_text(43, y+12, text=label, anchor='n', font='TkDefaultFont',
+            self.dates.create_text(date_width/2, y+12, text=label, anchor='n', font='TkDefaultFont',
                                    fill='#28583f' if date == today else '#555555')
             for column in range(count):
                 cell = self.ttk.Frame(self.grid, relief='solid', borderwidth=1, padding=5)
@@ -461,7 +463,7 @@ class CalendarTab:
             y += height
         self.canvas.itemconfigure(self.window, width=total_width, height=y)
         self.canvas.configure(scrollregion=(0, 0, total_width, y))
-        self.dates.configure(scrollregion=(0, 0, 86, y))
+        self.dates.configure(scrollregion=(0, 0, date_width, y))
         self.bind_scroll_children(self.grid)
         self.canvas.xview_moveto(old_x)
         self.canvas.yview_moveto(old_y)

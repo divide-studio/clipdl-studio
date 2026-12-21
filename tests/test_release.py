@@ -21,6 +21,8 @@ from clip_downloader.release import (
 )
 from clip_downloader.release_store import digest, file_digest, read_json, write_json
 
+TEST_CHANNEL = 'UC' + 'a' * 22
+
 
 def track():
     return {'mode': 'both', 'position': 'bottom', 'size': 44, 'rows': [
@@ -82,10 +84,10 @@ class ReleaseTests(unittest.TestCase):
                 path.write_bytes(b'artifact')
             record = {'path': str(source), 'directory': temp, 'draft_key': 'source', 'source_url': 'https://youtu.be/12345678901', 'title': 'Test'}
             data = {'captions': track(), 'ranges': [[1, 6]], 'approved_ja': True, 'approved_en': True,
-                    'made_for_kids': False, 'channel_id': yt.DEFAULT_CHANNEL}
+                    'made_for_kids': False, 'channel_id': TEST_CHANNEL}
             with patch('clip_downloader.release.media_info', return_value=(10, 1280)), \
                  patch('clip_downloader.release.youtube_publish.account'), \
-                 patch('clip_downloader.release.youtube_publish.verify', return_value={'id': yt.DEFAULT_CHANNEL, 'name': 'Test'}), \
+                 patch('clip_downloader.release.youtube_publish.verify', return_value={'id': TEST_CHANNEL, 'name': 'Test'}), \
                  patch('clip_downloader.release.source_credit', return_value={'url': record['source_url']}), \
                  patch('clip_downloader.release.metadata', return_value=('Title', 'Description', 'Hook. Context.')), \
                  patch('clip_downloader.release.thumbnail', return_value=str(thumb)), \
@@ -133,7 +135,7 @@ class PublicationTests(unittest.TestCase):
             path = root / key
             path.write_bytes(key.encode())
             files[key] = str(path)
-        return {'folder': str(root), 'visual_hash': 'visual', 'approved_hash': 'visual', 'channel_id': yt.DEFAULT_CHANNEL,
+        return {'folder': str(root), 'visual_hash': 'visual', 'approved_hash': 'visual', 'channel_id': TEST_CHANNEL,
                 'title': 'Title', 'description': 'Description', 'made_for_kids': False,
                 'video': files['video'], 'thumbnail': files['thumbnail'], 'cc': {key: files[key] for key in LANGUAGES},
                 'hashes': {key: file_digest(path) for key, path in files.items()}}
@@ -174,7 +176,7 @@ class PublicationTests(unittest.TestCase):
             client = Mock()
             def get(endpoint, **params):
                 if endpoint == 'videos':
-                    return {'items': [{'snippet': {'channelId': yt.DEFAULT_CHANNEL}, 'status': {'privacyStatus': 'private'}}]}
+                    return {'items': [{'snippet': {'channelId': TEST_CHANNEL}, 'status': {'privacyStatus': 'private'}}]}
                 return {'items': tracks.copy()}
             client.get.side_effect = get
             failed = False
@@ -190,7 +192,7 @@ class PublicationTests(unittest.TestCase):
                     return 200, {}, json.dumps(item).encode()
                 self.assertIn('thumbnails/set', url)
                 return 200, {}, b'{}'
-            with patch.object(yt, 'account', return_value=client), patch.object(yt, 'verify', return_value={'id': yt.DEFAULT_CHANNEL}), \
+            with patch.object(yt, 'account', return_value=client), patch.object(yt, 'verify', return_value={'id': TEST_CHANNEL}), \
                  patch.object(yt, 'request', side_effect=request), patch.object(yt, 'upload_video') as video:
                 with self.assertRaisesRegex(ValueError, 'interrupted'):
                     yt.upload_bundle(bundle, lambda _: None, threading.Event())
@@ -210,7 +212,7 @@ class PublicationTests(unittest.TestCase):
         client = Mock(token={'scope': yt.SCOPE})
         client.get.return_value = {'items': []}
         with self.assertRaisesRegex(ValueError, '一致'):
-            yt.verify(client, yt.DEFAULT_CHANNEL)
+            yt.verify(client, TEST_CHANNEL)
         client.token['scope'] = 'https://www.googleapis.com/auth/youtube.readonly'
         with self.assertRaisesRegex(ValueError, '別の許可'):
-            yt.verify(client, yt.DEFAULT_CHANNEL)
+            yt.verify(client, TEST_CHANNEL)

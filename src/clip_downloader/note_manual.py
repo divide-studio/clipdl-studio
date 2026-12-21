@@ -228,8 +228,8 @@ class ManualEditor:
         self.pending = None
         self.window = w = tk.Toplevel(root)
         w.title("ClipDL Studio ｜ note操作マニュアル")
-        w.geometry("1050x720")
-        w.minsize(780, 540)
+        from clip_downloader.theme import size_dialog
+        size_dialog(w, 1020, 680)
         w.protocol("WM_DELETE_WINDOW", self.close)
         wrap = ttk.Frame(w, padding=14)
         wrap.pack(fill="both", expand=True)
@@ -243,7 +243,6 @@ class ManualEditor:
         self.link = ttk.Button(destination, text="一致を確認して連携", command=self.link_draft)
         self.link.pack(side="right")
         self.tabs = ttk.Notebook(wrap)
-        self.tabs.pack(fill="both", expand=True, pady=8)
         self.edit, self.preview, self.diff = [
             ScrolledText(self.tabs, wrap="word", padx=18, pady=14, undo=True,
                          font=("Yu Gothic UI", 12), spacing3=5, width=40, height=12)
@@ -261,13 +260,14 @@ class ManualEditor:
         self.status = tk.StringVar(value="既存記事は編集URLを入力して「noteを開く」。空欄なら新規作成します。")
         ttk.Label(wrap, textvariable=self.status, wraplength=730).pack(anchor="w")
         bar = ttk.Frame(wrap)
-        bar.pack(fill="x", pady=(10, 0))
+        bar.pack(side="bottom", fill="x", pady=(10, 0))
         for label, action in (("PCに保存", self.persist), ("履歴を復元", self.restore),
                               ("本文コピー", self.copy), ("noteを開く", self.open_note),
                               ("差分を確認", lambda: self.tabs.select(2))):
             ttk.Button(bar, text=label, command=action).pack(side="left", padx=2)
         self.apply = ttk.Button(bar, text="承認して下書きに反映", command=self.submit, state="disabled")
         self.apply.pack(side="right")
+        self.tabs.pack(fill="both", expand=True, pady=8)
         self.refresh()
 
     def text(self):

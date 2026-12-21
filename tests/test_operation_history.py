@@ -8,6 +8,22 @@ from clip_downloader.operation_history import OperationHistory, OperationStore
 
 
 class OperationHistoryTests(unittest.TestCase):
+    def test_named_project_survives_history_rotation_and_keeps_analysis_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = OperationStore(Path(directory) / 'history.db')
+            entry = {'screen': 'ClipStudio', 'path': 'clip.mp4', 'subtitles': 'first.json'}
+            store.add(entry)
+            key = store.projects()[0][0]
+            store.organize(key, '編集途中', True)
+            for index in range(201):
+                store.add({'screen': str(index)})
+            store.add(dict(entry, subtitles='second.json'))
+            first, second = OperationStore(store.path).projects()
+            self.assertEqual(first[2:], (entry, '編集途中', True))
+            self.assertEqual(second[2]['subtitles'], 'second.json')
+            store.organize(key, '', False)
+            self.assertEqual(store.projects()[0], second)
+
     def test_restart_update_and_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'operations.db'

@@ -14,6 +14,10 @@ def music_path():
     return Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'ClipDownloader/assets/outro-jingle.mp3'
 
 
+def intro_music_path():
+    return music_path().with_name('opening-bgm.ogg')
+
+
 def card(path, width=1280, height=720):
     image = Image.new('RGB', (width, height), '#eef8fd')
     draw = ImageDraw.Draw(image)
@@ -32,6 +36,5 @@ def card(path, width=1280, height=720):
     for x, label in ((450,'♥ LIKE'),(830,'＋ SUBSCRIBE')):
         draw.rounded_rectangle(((x-140)*sx,445*sy,(x+140)*sx,505*sy),radius=round(28*sy),fill='#ffe1a1')
         draw.text((x*sx,462*sy),label,font=caption_font(round(23*sy)),anchor='mt',fill='#102b4f')
-    text('Follow on X  @OshiExplained',545,23,'#bd7b0f')
     image.save(path)
     return Path(path)

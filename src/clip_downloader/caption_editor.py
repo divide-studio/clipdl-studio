@@ -162,6 +162,11 @@ body:not(.preview-mode) .video-tools #summary{line-height:1.2}
 '''
 
 SCRIPT = r'''
+if(!initial.introAvailable){
+ const hint=document.createElement('p');
+ hint.textContent='イントロを使うには「設定」でイントロBGMを登録し、編集画面を開き直してください。';
+ el('introSettings').prepend(hint);
+}
 const introMusic=new Audio('intro-music');introMusic.preload='metadata';introMusic.volume=.20;introMusic.loop=true;
 const titleOverlay=document.createElement('div');titleOverlay.hidden=true;titleOverlay.className='intro-card';
 const titleContent=document.createElement('div');titleContent.className='intro-content';
@@ -741,6 +746,7 @@ function cueLabel(row,i){
  return (i+1)+'. '+fmt(row.start)+'  '+(row.hidden?'【非表示】 ':'')+(row.commentary_only?'【解説】 ':'')+(row.speaker?'['+row.speaker+'] ':'')+(row.ja || row.en);
 }
 function updateFields(){
+ window.refreshTimeline?.();
  markSpeaker();
  el('previousCue').disabled=cueNeighbor(-1)<0;el('nextCue').disabled=cueNeighbor(1)<0;
  const row=track.rows[cueIndex];
@@ -1126,9 +1132,15 @@ el('previewCut').onclick=async()=>{
 el('closePreview').onclick=()=>el('previewDialog').close();
 el('previewDialog').onclose=()=>{const p=el('finishedVideo');p.pause();p.removeAttribute('src');p.load()};
 
-track.outro ??= true;
+track.outro ??= initial.outroAvailable === true;
+if (!initial.outroAvailable) {
+ const option=el('includeOutro');
+ option.disabled=!track.outro;
+ option.parentElement.append('（音源未設定）');
+ option.parentElement.title='設定でアウトロ音源を登録して字幕編集を開き直してください。';
+}
 el('includeOutro').checked=track.outro;
-el('includeOutro').onchange=()=>{track.outro=el('includeOutro').checked;saveDraft()};
+el('includeOutro').onchange=()=>{track.outro=el('includeOutro').checked;el('includeOutro').disabled=!initial.outroAvailable;saveDraft()};
 const outroImage=document.createElement('img');outroImage.hidden=true;outroImage.src='outro-card';outroImage.alt='Thank you for watching! Please like and subscribe.';
 Object.assign(outroImage.style,{position:'absolute',inset:'0',width:'100%',height:'100%',objectFit:'fill',zIndex:'40'});el('monitor').append(outroImage);
 const outroAudio=new Audio('outro-music');outroAudio.preload='metadata';outroAudio.volume=.34;

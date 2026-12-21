@@ -6,7 +6,7 @@ HTML = r'''<style>
 #releaseDialog input[type=checkbox]{width:auto}#releaseStatus{white-space:pre-wrap}#releaseImage{max-width:45%;height:auto}#releaseVideo{max-width:100%;max-height:50vh}
 </style><dialog id="releaseDialog"><form method="dialog"><div class="release-row"><strong>公開準備</strong><button style="margin-left:auto">閉じる</button></div>
 <p>Windows内で素材を準備します。最後に確認して非公開アップロードします。公開・予約はYouTube Studioで行ってください。</p>
-<label>投稿先チャンネルID<input id="releaseChannel" value="UC1xr0HaMIFj3GMGguKpHbOQ"></label>
+<label>投稿先チャンネルID<input id="releaseChannel" placeholder="UCから始まるチャンネルID" required></label>
 <div><button type="button" id="releaseConnect">投稿用YouTube接続</button><span>　YouTube連携タブのOAuth JSONを使います。</span></div>
 <label>元配信URL<input id="releaseSource"></label>
 <label>タイトル（英語・100文字以内、空欄で生成）<input id="releaseTitle" maxlength="100"></label>

@@ -101,7 +101,8 @@ class AnalysisPanel:
                                    ("status", "進捗", 235), ("elapsed", "解析時間", 95),
                                    ("completed", "完了日時（作成日時）", 165)):
             self.table.heading(key, text=label)
-            self.table.column(key, width=width, minwidth=width if key in ("elapsed", "completed") else 70)
+            pixels = self.frame.winfo_pixels(f"{width * .75}p")
+            self.table.column(key, width=pixels, minwidth=pixels if key in ("elapsed", "completed") else 70)
         scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
         self.table.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)

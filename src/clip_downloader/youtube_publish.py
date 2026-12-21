@@ -12,7 +12,6 @@ from clip_downloader.release_store import digest, file_digest, read_json, write_
 from clip_downloader.youtube_account import YouTubeAccount, _protect, read_client
 
 SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl'
-DEFAULT_CHANNEL = 'UC1xr0HaMIFj3GMGguKpHbOQ'
 UPLOAD = 'https://www.googleapis.com/upload/youtube/v3/'
 
 

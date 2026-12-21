@@ -16,6 +16,7 @@ class OperationStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path)
         db.execute("CREATE TABLE IF NOT EXISTS operations (key TEXT PRIMARY KEY, visited REAL, payload TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS projects (key TEXT PRIMARY KEY, name TEXT, pinned INTEGER DEFAULT 0)")
         return db
 
     def add(self, entry):
@@ -25,7 +26,25 @@ class OperationStore:
         with closing(self.connect()) as db, db:
             db.execute("INSERT OR REPLACE INTO operations VALUES (?, ?, ?)",
                        (key, time.time(), json.dumps(entry, ensure_ascii=False)))
-            db.execute("DELETE FROM operations WHERE key NOT IN (SELECT key FROM operations ORDER BY visited DESC LIMIT 200)")
+            db.execute("""DELETE FROM operations WHERE key NOT IN
+                          (SELECT key FROM operations ORDER BY visited DESC LIMIT 200)
+                          AND key NOT IN (SELECT key FROM projects)""")
+
+    def projects(self):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT key, visited, payload, name, coalesce(pinned, 0)
+                                 FROM operations LEFT JOIN projects USING(key)
+                                 ORDER BY coalesce(pinned, 0) DESC, visited DESC""")
+            return [(key, visited, entry, name, pinned)
+                    for key, visited, payload, name, pinned in rows
+                    if (entry := json.loads(payload)).get('path')]
+
+    def organize(self, key, name, pinned):
+        with closing(self.connect()) as db, db:
+            if name or pinned:
+                db.execute("INSERT OR REPLACE INTO projects VALUES (?, ?, ?)", (key, name, pinned))
+            else:
+                db.execute("DELETE FROM projects WHERE key=?", (key,))
 
     def rows(self):
         with closing(self.connect()) as db:
@@ -50,7 +69,8 @@ class OperationHistory:
         for key, label, width in [('date', '最後に開いた日時', 170), ('screen', '画面', 180),
                                   ('title', '動画・タイトル', 400), ('path', 'ファイル', 350)]:
             self.table.heading(key, text=label)
-            self.table.column(key, width=width)
+            pixels = self.frame.winfo_pixels(f'{width * .75}p')
+            self.table.column(key, width=pixels, minwidth=pixels if key in ('date', 'screen') else 120)
         self.table.grid(row=1, column=0, sticky='nsew')
         scroll = ttk.Scrollbar(self.frame, orient='vertical', command=self.table.yview)
         scroll.grid(row=1, column=1, sticky='ns')
@@ -95,9 +115,13 @@ class OperationHistory:
             return
         try:
             entry = self.entries[selected[0]]
-            for key in ('path', 'subtitles'):
-                if entry.get(key) and not Path(entry[key]).is_file():
-                    raise FileNotFoundError(f"ファイルが移動・削除されています: {entry[key]}")
-            self.reopen(entry)
+            reopen_entry(entry, self.reopen)
         except (OSError, ValueError, KeyError) as error:
             self.status.set(f'画面を開けません: {error}')
+
+
+def reopen_entry(entry, reopen):
+    for key in ('path', 'subtitles'):
+        if entry.get(key) and not Path(entry[key]).is_file():
+            raise FileNotFoundError(f"ファイルが移動・削除されています: {entry[key]}")
+    reopen(entry)

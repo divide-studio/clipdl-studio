@@ -135,11 +135,12 @@ class VideoSearch:
                                   show="tree headings", selectmode="extended",
                                   style="Search.Treeview")
         self.table.heading("#0", text="サムネイル")
-        self.table.column("#0", width=135, minwidth=135, stretch=False)
+        self.table.column("#0", width=max(135, self.frame.winfo_pixels("96p")), minwidth=135, stretch=False)
         for key, title, width in (("title", "動画タイトル", 430),
                                   ("channel", "チャンネル", 190), ("duration", "再生時間", 95)):
             self.table.heading(key, text=title)
-            self.table.column(key, width=width, minwidth=80, stretch=key == "title")
+            pixels = self.frame.winfo_pixels(f"{width * .75}p")
+            self.table.column(key, width=pixels, minwidth=80, stretch=key == "title")
         vertical = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
         self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
@@ -154,10 +155,10 @@ class VideoSearch:
         self.table.bind("<<TreeviewSelect>>", self.selection_changed)
         self.table.bind("<Return>", lambda _: self.add_selected())
         self.table.bind("<Double-Button-1>", self.double_click)
-        ttk.Label(self.frame, textvariable=self.status, wraplength=850).grid(
+        ttk.Label(self.frame, textvariable=self.status, wraplength=self.frame.winfo_pixels("580p")).grid(
             row=3, column=0, sticky="w", pady=10)
         ttk.Label(self.frame, text="Ctrl / Shiftで複数選択。ダブルクリックでYouTubeを開きます。"
-                  "追加後、画質や区間を指定してDLを開始してください。", wraplength=850).grid(
+                  "追加後、画質や区間を指定してDLを開始してください。", wraplength=self.frame.winfo_pixels("580p")).grid(
             row=4, column=0, sticky="w")
         self.frame.bind("<Destroy>", self.destroyed)
 

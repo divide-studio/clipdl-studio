@@ -3,6 +3,7 @@ import json
 import re
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -12,6 +13,22 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_waveform_uses_source_time_across_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'audio.wav'
+            with wave.open(str(path), 'wb') as audio:
+                audio.setparams((1, 2, 8000, 0, 'NONE', ''))
+                audio.writeframes(bytes(20 * 8000 * 2) + b'\x00\xc0' * 800)
+            server = PreviewServer(Path(directory) / 'drafts.db')
+            self.addCleanup(server.close)
+            url = server.add(path, directory, {}, studio=True)
+            with urlopen(url + 'waveform/0', timeout=5) as response:
+                self.assertEqual(json.load(response), [0] * 2000)
+            with urlopen(url + 'waveform/1', timeout=5) as response:
+                self.assertEqual(json.load(response), [16384] * 10)
+            with self.assertRaises(HTTPError):
+                urlopen(url + 'waveform/-1', timeout=5)
+
     def test_cancel_uses_owned_job_and_reports_terminal_state(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'source.mp4'

@@ -3,6 +3,7 @@
 import ctypes
 import os
 import queue
+import subprocess
 import threading
 import time
 from datetime import UTC, datetime
@@ -11,7 +12,8 @@ from tkinter import Menu, StringVar, Toplevel, messagebox, ttk
 
 from clip_downloader.download import parse_time
 from clip_downloader.history import completed_records
-from clip_downloader.local_clip import LocalClipRequest
+from clip_downloader.local_clip import LocalClipRequest, duration_of
+from clip_downloader.outro import music_path
 from clip_downloader.player import EmbeddedPlayer
 from clip_downloader.preview import PreviewServer
 
@@ -99,7 +101,7 @@ class DownloadLibrary:
         actions = ttk.Frame(self.frame)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, 10))
         ttk.Label(actions, text="検索").pack(side="left", padx=(0, 8))
-        ttk.Entry(actions, textvariable=self.search, width=30).pack(side="left")
+        ttk.Entry(actions, textvariable=self.search, width=12).pack(side="left", fill="x", expand=True)
         ttk.Button(actions, text="更新", command=self.refresh).pack(side="left", padx=10)
         ttk.Button(actions, text="再生", command=self.play).pack(side="right")
         ttk.Button(actions, text="下見・範囲クリップ", command=self.preview_clip).pack(side="right", padx=8)
@@ -271,7 +273,9 @@ class DownloadLibrary:
             captions = draft.get('captions', record['initial_track'])
             if not captions or not captions.get('rows'):
                 raise ValueError('書き出す字幕がありません。解析結果を確認してください。')
-            captions = dict(captions, outro=captions.get('outro', True))
+            captions = dict(captions, outro=captions.get('outro', music_path().is_file()))
+            if captions['outro'] and not music_path().is_file():
+                raise ValueError('設定でアウトロ音源を登録するか、字幕編集でアウトロをオフにしてください。')
             pairs = draft.get('ranges')
             if not pairs:
                 pairs = [[parse_time(draft['start']), parse_time(draft['end'])]] if 'start' in draft else [row['range']]
@@ -328,7 +332,11 @@ class DownloadLibrary:
         ttk.Label(frame, text="選択したファイルの先頭を0秒として指定（時:分:秒・小数可）").grid(
             row=1, column=0, columnspan=2, pady=8)
         start = StringVar(value="00:00:00")
-        end = StringVar(value="00:00:30")
+        try:
+            seconds = min(30, duration_of(path))
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            seconds = 30
+        end = StringVar(value=f"00:00:{seconds:05.2f}".rstrip("0").rstrip("."))
         for row, (label, variable) in enumerate((("開始", start), ("終了", end)), 2):
             ttk.Label(frame, text=label).grid(row=row, column=0, pady=6)
             ttk.Entry(frame, textvariable=variable, width=20).grid(row=row, column=1, pady=6)

@@ -36,11 +36,13 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         value = window.evaluate_js("document.getElementById('markStart').click(); document.getElementById('start').value")
                         if value != "00:00:00.5":
                             raise RuntimeError(f"シーク位置が不一致です: {value}")
-                        window.evaluate_js("document.getElementById('video').play()")
-                        time.sleep(0.5)
-                        played = window.evaluate_js("document.getElementById('video').currentTime > 0.7")
-                        if not played:
-                            raise RuntimeError("動画の再生が進みませんでした。")
+                        window.evaluate_js("v.play().catch(error=>{window.playError=error.message})")
+                        playback_deadline = time.monotonic() + 4
+                        while not window.evaluate_js("v.currentTime > 0.7"):
+                            if time.monotonic() >= playback_deadline:
+                                state = window.evaluate_js("[window.playError,v.currentTime,v.paused,v.readyState]")
+                                raise RuntimeError(f"{title}で動画の再生が進みませんでした。{state}")
+                            time.sleep(0.1)
                         saved = window.evaluate_js("""
                             document.getElementById('addRange').click();
                             zoom.value='150%'; zoom.dispatchEvent(new Event('change'));
@@ -527,7 +529,8 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             centered && hidden && left && originalSize && Array.from(document.querySelectorAll('.speaker-icon')).some(n=>!n.hidden) && introMusic.volume<=0.2 && Math.abs(a.width/v.getBoundingClientRect().width-.704)<.01
                         """)
                         if not centered_ok:
-                            raise RuntimeError("字幕の中央配置・アイコン表示切替を確認できませんでした。")
+                            geometry = window.evaluate_js("[zoom.value, v.clientWidth, v.clientHeight, el('timeline').offsetHeight]")
+                            raise RuntimeError(f"字幕の中央配置・アイコン表示切替を確認できませんでした。{geometry}")
                         if not window.evaluate_js("""
                             sequence=[{start:0,end:2,opening:true}];sequenceIndex=0;
                             v.currentTime=1;updateIntroVolume();const initialVolume=introMusic.volume;

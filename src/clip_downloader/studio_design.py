@@ -161,7 +161,7 @@ function labelTL(button,row,i){
 function updateStudioCounts(){
  if(!el('tlCount'))return;
  const rows=track.rows;
- el('tlCount').textContent='TL '+rows.filter(visibleCue).length+' / '+rows.length;
+ el('tlCount').textContent='字幕 '+rows.filter(visibleCue).length+' / '+rows.length;
  el('filterToggle').textContent=el('tlFilters').querySelector('input:checked')?'絞り込み中':'絞り込み';
  el('tlStats').textContent='話者未設定 '+rows.filter(r=>!r.speaker&&!r.commentary_only).length+
   ' 件　　要確認 '+(window.pendingCount||0)+' 件　　非表示 '+rows.filter(r=>r.hidden).length+' 件';
@@ -237,7 +237,7 @@ function setupStudio(){
   el('speakerMore').setAttribute('aria-expanded',String(details.open));
   if(details.open)el('speaker').focus();
  };
- el('speakerDetails').open=!currentSpeakerOrder().length;
+ el('speakerDetails').open=false;
  el('speakerMore').setAttribute('aria-expanded',String(el('speakerDetails').open));
  const workspace=document.querySelector('.workspace');
  workspace.insertAdjacentHTML('afterend','<footer class="editing" id="symbolBar"><span id="saveState"></span>'+

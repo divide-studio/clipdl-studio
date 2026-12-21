@@ -80,8 +80,8 @@ class SourceDialog:
         self.video = video
         self.window = Toplevel(parent)
         self.window.title('説明欄から元動画を確認')
-        self.window.geometry('880x630')
-        self.window.minsize(650, 480)
+        from clip_downloader.theme import size_dialog
+        size_dialog(self.window, 910, 630)
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(2, weight=1)
         self.window.rowconfigure(5, weight=1)
@@ -91,7 +91,7 @@ class SourceDialog:
         self.rows = []
         self.url = StringVar()
         self.status = StringVar()
-        ttk.Label(self.window, text=video.title, wraplength=820).grid(
+        ttk.Label(self.window, text=video.title, wraplength=self.window.winfo_pixels('560p')).grid(
             row=0, column=0, sticky='w', padx=12, pady=10)
         controls = ttk.Frame(self.window)
         controls.grid(row=1, column=0, sticky='ew', padx=12)
@@ -103,7 +103,7 @@ class SourceDialog:
         self.table = ttk.Treeview(candidate_frame, columns=('url', 'context'),
                                   show='headings', selectmode='browse', height=5)
         self.table.heading('url', text='動画URL')
-        self.table.column('url', width=310, minwidth=280)
+        self.table.column('url', width=self.window.winfo_pixels('295p'), minwidth=280)
         self.table.heading('context', text='説明欄の前後の記載')
         self.table.column('context', width=470, minwidth=200)
         scrollbar = ttk.Scrollbar(candidate_frame, command=self.table.yview)
@@ -123,7 +123,7 @@ class SourceDialog:
         self.copy_button.grid(row=0, column=1)
         self.add_button = ttk.Button(actions, text='DL欄へ追加', command=self.add, state='disabled')
         self.add_button.grid(row=0, column=2, padx=8)
-        ttk.Label(self.window, textvariable=self.status, wraplength=820).grid(
+        ttk.Label(self.window, textvariable=self.status, wraplength=self.window.winfo_pixels('560p')).grid(
             row=4, column=0, sticky='w', padx=12, pady=8)
         description_frame = ttk.LabelFrame(self.window, text='説明欄全文（選択してコピーできます）')
         description_frame.grid(row=5, column=0, sticky='nsew', padx=12, pady=(0, 12))

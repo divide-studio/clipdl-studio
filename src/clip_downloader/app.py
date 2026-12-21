@@ -27,6 +27,7 @@ from clip_downloader.research import ResearchTab
 from clip_downloader.search import VideoSearch
 from clip_downloader.stream_calendar import CalendarTab
 from clip_downloader.theme import apply_theme
+from clip_downloader.workspace import Home, Workspace
 from clip_downloader.youtube_tab import YouTubeTab
 
 DEFAULT_FONT_SIZE = 11
@@ -114,7 +115,7 @@ class Application:
         self.font_size = font_size if type(font_size) is int and font_size in FONT_SIZES else DEFAULT_FONT_SIZE
         apply_theme(root)
         configure_ui_fonts(root, self.font_size)
-        self.directory = tk.StringVar(value=saved.get("directory", "D:\\Youtube"))
+        self.directory = tk.StringVar(value=saved.get("directory", str(Path.home() / "Videos" / "ClipDL Studio")))
         self.quality = tk.StringVar(value=saved.get("quality", "1080p"))
         if self.quality.get() not in ("720p", "1080p", "最高画質"):
             self.quality.set("1080p")
@@ -129,11 +130,13 @@ class Application:
         self.end_time = tk.StringVar(value="00:00:30")
         self.status = tk.StringVar(value="URLを1行に1件入力してください。")
         root.title(window_title())
-        root.geometry(f"{min(1440, root.winfo_screenwidth()-80)}x{min(1000, root.winfo_screenheight()-100)}")
+        self.workspace = Workspace(root)
+        scale = self.workspace.scale
+        width = min(round(1420 * scale), root.winfo_screenwidth() - round(54 * scale))
+        height = min(round(920 * scale), root.winfo_screenheight() - round(108 * scale))
+        root.geometry(f"{width}x{height}")
         root.minsize(780, 650)
-        ttk.Style(root).configure("Main.TNotebook.Tab", padding=("7p", "5p"))
-        self.notebook = ttk.Notebook(root, style="Main.TNotebook")
-        self.notebook.pack(fill="both", expand=True)
+        self.notebook = self.workspace.notebook
         frame = ttk.Frame(self.notebook, padding=18)
         self.download_frame = frame
         self.notebook.add(frame, text="ダウンロード・範囲書き出し")
@@ -174,7 +177,7 @@ class Application:
                   wraplength=860).grid(row=5, column=0, columnspan=3, sticky="w", pady=8)
         actions = ttk.Frame(frame)
         actions.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
-        self.start_button = ttk.Button(actions, text="キューに追加・開始", command=self.start)
+        self.start_button = ttk.Button(actions, text="キューに追加・開始", style="Primary.TButton", command=self.start)
         self.start_button.pack(side="left")
         ttk.Button(actions, text="選択をキャンセル", command=self.cancel_selected).pack(
             side="left", padx=8)
@@ -202,7 +205,7 @@ class Application:
         self.table.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.table.pack(side="left", fill="both", expand=True)
-        self.log = tk.Text(frame, height=6, wrap="word", state="disabled")
+        self.log = tk.Text(frame, height=3, wrap="word", state="disabled")
         self.log.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         ttk.Label(frame, textvariable=self.status, wraplength=860).grid(
             row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
@@ -227,8 +230,12 @@ class Application:
             and not self.library.players)
         self.analysis_history.on_deleted = self.analysis.remove_deleted_result
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
-        appearance = ttk.Frame(self.notebook, padding=18)
-        self.notebook.add(appearance, text="設定")
+        settings = ttk.Notebook(self.notebook)
+        appearance = ttk.Frame(settings, padding=18)
+        people = ttk.Frame(settings, padding=18)
+        settings.add(appearance, text="一般")
+        settings.add(people, text="キャラクター")
+        self.notebook.add(settings, text="設定")
         ttk.Label(appearance, text="文字サイズ（ポイント）").grid(row=0, column=0, sticky="w")
         self.font_size_choice = tk.StringVar(value=str(self.font_size))
         font_picker = ttk.Combobox(appearance, textvariable=self.font_size_choice,
@@ -239,7 +246,7 @@ class Application:
         ttk.Label(appearance, textvariable=self.font_size_status).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         from clip_downloader.characters import CharacterEditor
-        self.character_editor = CharacterEditor(appearance)
+        self.character_editor = CharacterEditor(people)
         ttk.Button(appearance, text="利用上の注意・免責事項", command=self.show_usage_notice).grid(
             row=3, column=0, columnspan=3, sticky="w", pady=8)
         codex_box = ttk.LabelFrame(appearance, text="Codex 日本語チェック", padding=10)
@@ -256,6 +263,12 @@ class Application:
         self.codex_status = tk.StringVar()
         ttk.Label(codex_box, textvariable=self.codex_status).grid(row=2, column=0, columnspan=3, sticky="w")
         self.manual = None
+        from clip_downloader.outro import intro_music_path, music_path
+        for row, (label, path) in enumerate([("イントロBGM", intro_music_path()), ("アウトロ音源", music_path())], 6):
+            status = tk.StringVar(value="登録済み" if path.is_file() else "未登録")
+            ttk.Button(appearance, text=label + "を選択",
+                       command=lambda p=path, s=status: self.select_music(p, s)).grid(row=row, column=0, sticky="w", pady=8)
+            ttk.Label(appearance, textvariable=status).grid(row=row, column=1, columnspan=2, sticky="w")
         ttk.Button(appearance, text="note操作マニュアル", command=self.open_manual).grid(
             row=5, column=0, columnspan=3, sticky="w", pady=8)
         self.analysis_history.review_options = lambda: dict(self.codex_review)
@@ -265,13 +278,48 @@ class Application:
         self.analysis.on_open = lambda record: self.operation_history.record({
             "screen": "文字起こし・解析", "path": record["output"],
             "title": record.get("title") or Path(record["output"]).stem})
+        self.home = Home(self)
+        self.workspace.navigation([
+            ("", [("ホーム", self.home.frame)]),
+            ("素材を探す", [("カレンダー", self.calendar.frame), ("YouTube検索", self.search.frame),
+                       ("リサーチ", self.research.frame)]),
+            ("制作", [("ダウンロード・出力", frame), ("ダウンロード済み", self.library.frame),
+                    ("文字起こし・解析", self.analysis.frame), ("解析履歴", self.analysis_history.frame)]),
+            ("管理", [("操作履歴", self.operation_history.frame), ("YouTube連携", self.youtube.frame),
+                    ("設定", settings)])])
         self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.update_range()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Control-w>", self.close_from_keyboard)
         root.after(150, self.poll)
-        self.notebook.select(self.calendar.frame)
+        self.notebook.select(self.home.frame)
         self.restore_downloads()
+
+    def select_music(self, target, status):
+        import shutil
+        from tkinter import filedialog, messagebox
+
+        source = filedialog.askopenfilename(parent=self.root, filetypes=[("音源", "*" + target.suffix)])
+        if not source:
+            return
+        if target.exists() and not messagebox.askyesno("音源の変更", "登録済みの音源を変更しますか？", parent=self.root):
+            return
+        temp = target.with_suffix(f".{uuid.uuid4().hex}{target.suffix}")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, temp)
+            probe = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error",
+                                    "-i", str(temp), "-map", "0:a:0", "-t", "1", "-f", "null", "-"],
+                                   capture_output=True, timeout=10, check=False,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+            if probe.returncode:
+                raise ValueError("音声を読み込めません。ファイル形式を確認してください。")
+            temp.replace(target)
+            status.set("登録済み。字幕編集を開き直すと反映されます。")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            messagebox.showerror("音源を登録できません", str(error), parent=self.root)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def open_manual(self):
         from tkinter import messagebox
@@ -449,6 +497,8 @@ class Application:
             if key in record:
                 entry[key] = record[key]
         self.operation_history.record(entry)
+        if self.notebook.select() == str(self.home.frame):
+            self.home.refresh(latest=True)
 
     def reopen_operation(self, entry):
         screen = entry["screen"]
@@ -466,7 +516,10 @@ class Application:
             raise ValueError("この画面は現在利用できません。")
 
     def tab_changed(self, _event=None):
-        if hasattr(self, "operation_history"):
+        self.workspace.activate()
+        if self.notebook.select() == str(self.home.frame):
+            self.home.refresh(latest=True)
+        else:
             selected_tab = self.notebook.select()
             if selected_tab and selected_tab != str(self.operation_history.frame):
                 screen = self.notebook.tab(selected_tab, "text")
@@ -642,6 +695,11 @@ class Application:
         self.downloads.cancel_all()
 
     def poll(self):
+        self.home.poll()
+        if self.notebook.select() == str(self.home.frame):
+            active = [job for group in (self.downloads, self.analysis.queue)
+                      for job in group.jobs if job.state in ("pending", "running")]
+            self.home.activity.set(f"処理中・待機中 {len(active)} 件　{active[0].progress[:32]}" if active else "")
         self.analysis_history.poll()
         self.analysis.poll()
         self.search.poll()

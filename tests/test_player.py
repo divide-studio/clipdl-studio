@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import imageio_ffmpeg
 
@@ -13,6 +14,12 @@ from clip_downloader.player import smoke_player
 class PlayerTests(unittest.TestCase):
     def test_native_playback_seek_and_range(self):
         with tempfile.TemporaryDirectory() as directory:
+            self.enterContext(patch.dict(os.environ, {'LOCALAPPDATA': directory}))
+            music = Path(directory) / 'ClipDownloader' / 'assets' / 'opening-bgm.ogg'
+            music.parent.mkdir(parents=True)
+            subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:duration=8', str(music)],
+                           check=True, creationflags=subprocess.CREATE_NO_WINDOW)
             path = Path(directory) / '再生テスト.mp4'
             subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-f', 'lavfi',
                             '-i', 'testsrc2=size=320x180:rate=30', '-f', 'lavfi', '-i',

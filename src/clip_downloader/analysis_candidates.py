@@ -39,8 +39,8 @@ class CandidateDialog:
         self.window = Toplevel(parent)
         self.window.title('字幕から候補を探す — ' + Path(self.data['source_file']).name)
         self.window.transient(parent.winfo_toplevel())
-        self.window.geometry('1100x650')
-        self.window.minsize(760, 450)
+        from clip_downloader.theme import size_dialog
+        size_dialog(self.window, 1000, 590)
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(2, weight=1)
         self.query, self.margin = StringVar(), StringVar(value='30')
@@ -60,7 +60,7 @@ class CandidateDialog:
         self.table = ttk.Treeview(holder, columns=('start', 'end', 'text'), show='headings', selectmode='extended')
         for key, label, width in (('start', '開始（秒）', 100), ('end', '終了（秒）', 100), ('text', '字幕', 780)):
             self.table.heading(key, text=label)
-            self.table.column(key, width=width, stretch=key == 'text')
+            self.table.column(key, width=self.window.winfo_pixels(f'{width * .75}p'), stretch=key == 'text')
         scroll = ttk.Scrollbar(holder, orient='vertical', command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
@@ -70,9 +70,10 @@ class CandidateDialog:
         controls.grid(row=3, column=0, sticky='ew')
         for label, variable in (('前後の余裕（秒）', self.margin), ('開始（秒）', self.start), ('終了（秒）', self.end)):
             ttk.Label(controls, text=label).pack(side='left', padx=(0, 5))
-            ttk.Entry(controls, textvariable=variable, width=9).pack(side='left', padx=(0, 12))
+            ttk.Entry(controls, textvariable=variable, width=6).pack(side='left', padx=(0, 12))
         self.margin.trace_add('write', lambda *_: self.select())
-        ttk.Button(controls, text='この区間を高精度解析', command=self.submit).pack(side='right')
+        ttk.Button(self.window, text='この区間を高精度解析', command=self.submit,
+                   style='Primary.TButton').grid(row=5, column=0, sticky='e', padx=10, pady=8)
         ttk.Label(self.window, textvariable=self.status, wraplength=1000).grid(row=4, column=0, sticky='w', padx=10, pady=8)
         self.search()
 

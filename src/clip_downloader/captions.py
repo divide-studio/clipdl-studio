@@ -18,6 +18,19 @@ def caption_track(data):
     if not isinstance(data, dict):
         raise TypeError('字幕設定が不正です。')
     mode, position, size = data['mode'], data['position'], data['size']
+    if not re.fullmatch(r'#[a-fA-F0-9]{6}', data.get('panelColor', '#060a11')):
+        raise ValueError('字幕背景色を確認してください。')
+    if 'cropX' in data and (type(data['cropX']) is not int or not 0 <= data['cropX'] <= 100):
+        raise ValueError('縦型の切り抜き位置を確認してください。')
+    effects = data.get('effects', [])
+    if not isinstance(effects, list) or len(effects) > 100:
+        raise ValueError('演出は100件までです。')
+    for effect in effects:
+        if (not isinstance(effect, dict) or effect.get('kind') not in ('zoom', 'chime')
+                or type(effect.get('at')) not in (int, float) or not 0 <= effect['at'] <= 1e9
+                or (effect['kind'] == 'zoom' and (type(effect.get('seconds')) not in (int, float)
+                                                or not 0.1 <= effect['seconds'] <= 60))):
+            raise ValueError('演出の種類・時刻・長さを確認してください。')
     if (mode not in ('off', 'ja', 'en', 'both') or position not in ('top', 'bottom')
             or size not in (26, 34, 44)):
         raise ValueError('字幕の表示設定を確認してください。')
@@ -355,7 +368,9 @@ def write_ass(path, track, start, end, width=1280, *, centered=False):
         x = width*.148
         shape = panel_path(width*.704, panel_height, radius=18.667)
         prefix = f'{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
-        events.append('Dialogue: 0,' + prefix + rf'{{\an7\pos({x:.3f},{panel_y:.3f})\bord0\shad0\1c&H110A06&\1a&H66&\p1}}' + shape)
+        panel_color = track.get('panelColor', '#060a11')
+        background = (panel_color[5:7]+panel_color[3:5]+panel_color[1:3]).upper()
+        events.append('Dialogue: 0,' + prefix + rf'{{\an7\pos({x:.3f},{panel_y:.3f})\bord0\shad0\1c&H{background}&\1a&H66&\p1}}' + shape)
         if spoken:
             profile = track.get('characters', {}).get(row.get('speaker'), {})
             label = ass_text(profile.get('en') or row['speaker'])

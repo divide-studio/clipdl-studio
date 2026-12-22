@@ -16,6 +16,36 @@ from clip_downloader.local_clip import LocalClipRequest, duration_of, run_local_
 
 
 class LocalClipTests(unittest.TestCase):
+    def test_portrait_zoom_and_chime_use_source_time_on_silent_video(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.mp4'
+            ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error']
+            subprocess.run(ffmpeg + ['-f', 'lavfi', '-i',
+                           'color=black:s=320x180:r=20:d=3,drawbox=x=0:y=0:w=9:h=180:color=white:t=fill',
+                           '-c:v', 'libx264', str(source)], check=True)
+            track = {
+                'mode': 'ja', 'position': 'bottom', 'size': 26, 'cropX': 0, 'panelColor': '#0044aa',
+                'rows': [{'start': 1, 'end': 2, 'ja': '字幕', 'en': ''}],
+                'effects': [{'kind': 'zoom', 'at': 1.4, 'seconds': .4}, {'kind': 'chime', 'at': 1.5}],
+            }
+            request = LocalClipRequest(str(source), directory, 1, 2, captions=track)
+            output = run_local_clip(request, lambda event: None)['output']
+
+            def decode(*args):
+                return subprocess.check_output(ffmpeg + ['-i', output, *args, 'pipe:1'])
+
+            # The left stripe disappears only during the centered zoom.
+            pixels = decode('-vf', 'crop=2:2:8:8', '-pix_fmt', 'gray', '-f', 'rawvideo')
+            self.assertGreater(pixels[4], 200)
+            self.assertLess(pixels[40], 20)
+            self.assertGreater(pixels[-4], 200)
+            frame = decode('-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo')
+            self.assertEqual(len(frame), 720*1280*3)
+            self.assertGreater(frame[(1160*720+160)*3+2], 60)
+            audio = decode('-ac', '1', '-ar', '8000', '-f', 'u8')
+            self.assertLess(max(audio[:3000]), 132)
+            self.assertGreater(max(audio[4000:5200]), 134)
+
     def test_export_audio_duration_source_and_invalid_range(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -192,7 +192,7 @@ document.getElementById('range').onclick=async()=>{try{let [a,b]=bounds();stopAt
 go.onclick=async()=>{if(typeof renderId!=='undefined'&&renderId){status.textContent='進行中の書き出しを完了またはキャンセルしてください。';return}try{let intervals=ranges.length?ranges.map(pair=>[...pair]):[bounds()];go.disabled=true;status.textContent='キューへ追加中…';let r=await fetch('clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ranges:intervals,captions:track??undefined,...{rangeTitles:ranges.length?titles:['']},...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?.title?{topicTitle:track.intro.title}:initial.topicTitle?{topicTitle:initial.topicTitle}:{} )})});let data=await r.json();if(!r.ok)throw Error(data.error);if(typeof monitorRender==='function')monitorRender(data.id);for(let n=0;n<30;n++){await new Promise(r=>setTimeout(r,500));let response=await fetch('result/'+data.id);if(!response.ok)throw Error('アプリとの接続を確認してください。');let result=await response.json();if(result.error)throw Error(result.error);if(result.done){status.textContent='切り出しを開始しました。進捗は画面上部とアプリのキューで確認できます。';return}}throw Error('受付結果を確認できません。再実行前にアプリのキューを確認してください。')}catch(err){status.textContent=err.message}finally{go.disabled=false}};
 const el=id=>document.getElementById(id);
 document.addEventListener('keydown',event=>{
- if(event.code!=='Space'||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||
+ if(event.code!=='Space'||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||el('production')?.open||
     event.target.closest?.('input,textarea,select,[contenteditable="true"],[role="textbox"]'))return;
  event.preventDefault();
  if(event.repeat)return;
@@ -355,6 +355,7 @@ class PreviewServer:
                             draft['outroAvailable'] = music_path().is_file()
                             draft['introAvailable'] = intro_music_path().is_file()
                             draft['waveform'] = {'seconds': WINDOW_SECONDS, 'rate': PEAKS_PER_SECOND}
+                            draft['presets'] = owner.caption_presets()
                         if record['initial_track'] is not None:
                             draft.setdefault('captions', record['initial_track'])
                     except (OSError, sqlite3.Error) as error:
@@ -449,7 +450,7 @@ class PreviewServer:
             def do_POST(self):
                 record, action = self.source()
                 origin = self.headers.get('Origin')
-                if record is None or action not in ('clip', 'draft', 'preview', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
+                if record is None or action not in ('clip', 'draft', 'preview', 'preset', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
                     self.send_error(403)
                     return
                 try:
@@ -457,6 +458,11 @@ class PreviewServer:
                     if not 0 < size <= 8 * 1024 * 1024 or self.headers.get('Content-Type') != 'application/json':
                         raise ValueError('不正なリクエストです。')
                     data = json.loads(self.rfile.read(size))
+                    if action == 'preset':
+                        if not record['studio']:
+                            raise ValueError('字幕編集画面から操作してください。')
+                        self.reply(200, owner.caption_presets(data))
+                        return
                     if action in ('metadata-targets', 'metadata-apply'):
                         from clip_downloader.clip_metadata import apply_titles, matching_clips
                         if record['studio']:
@@ -570,6 +576,23 @@ class PreviewServer:
             if key not in self.releases:
                 self.releases[key] = ReleaseManager(record)
             return self.releases[key]
+
+    def caption_presets(self, change=None):
+        self.draft_db.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.draft_db)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS caption_presets (name TEXT PRIMARY KEY, style TEXT NOT NULL)')
+            if change is not None:
+                name = change['name'].strip()
+                if not 1 <= len(name) <= 40:
+                    raise ValueError('プリセット名は1〜40文字で指定してください。')
+                if change.get('delete') is True:
+                    db.execute('DELETE FROM caption_presets WHERE name=?', (name,))
+                else:
+                    style = {k: change['style'][k] for k in ('size', 'position', 'showIcons', 'panelColor')}
+                    caption_track(dict(style, rows=[], mode='off'))
+                    db.execute('INSERT OR REPLACE INTO caption_presets VALUES (?,?)', (name, json.dumps(style)))
+            return [{'name': name, 'style': json.loads(style)}
+                    for name, style in db.execute('SELECT name,style FROM caption_presets ORDER BY name')]
 
     def load_draft(self, key):
         empty = {'revision': 0, 'ranges': [], 'selected': -1}

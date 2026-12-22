@@ -11,6 +11,20 @@ body.preview-mode #timeline{display:none}
 #timelineTime{font:600 13px Consolas,monospace;color:#08755f}
 #timelineInfo{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:#566579;font-size:12px}
 #timelineScale{width:46px;text-align:center;font-variant-numeric:tabular-nums}
+#timeline .effect{background:#ffedce;color:#793f09;border-color:#efbd76;min-width:12px}
+#production{width:min(540px,90vw);max-height:82vh;overflow:auto;padding:18px;border:0;border-radius:14px;color:#203447}
+#production::backdrop{background:#0e233b70}
+#production fieldset{border:1px solid #d7e1e8;border-radius:10px;margin:12px 0;padding:12px}
+#production legend{font-weight:700}
+#production .tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#production input[type=number]{width:6em}
+#production input[type=checkbox]{width:auto}
+#production input[type=range]{width:12em}
+#production button.primary{background:#08755f;color:#fff}
+#production small{display:block;color:#526477;margin-top:6px}
+#production #effectList{max-width:100%;width:100%;margin:8px 0}
+#production #cropView{width:90px;height:160px;background:black;border-radius:6px}
+#production [hidden]{display:none!important}
 #timelineTracks{position:relative;margin-top:3px;overflow:hidden;touch-action:none}
 #timelineAudio{display:block;width:100%;height:clamp(38px,7vh,68px);cursor:crosshair;background:#f4f7fa;border-radius:5px}
 #timelineLanes{position:relative;overflow-x:hidden;overflow-y:auto;max-height:64px;min-height:32px;background:#f7f9fb;touch-action:pan-y}
@@ -33,6 +47,7 @@ body.preview-mode #timeline{display:none}
 <section id="timeline" aria-label="字幕タイムライン">
  <div class="timeline-tools">
   <button id="timelineToggle" aria-expanded="true" aria-controls="timelineTracks">▾ タイムライン</button>
+  <button id="openProduction">演出・縦型</button>
   <span id="timelineTime"></span><span id="timelineInfo" role="status"></span>
   <button id="timelineBack" aria-label="前の区間">‹</button>
   <button id="timelineCenter">再生位置へ</button>
@@ -47,6 +62,26 @@ body.preview-mode #timeline{display:none}
   <div id="timelineCursor"></div>
  </div>
 </section>
+<dialog id="production" aria-label="演出と縦型動画">
+ <div class="tools"><strong>演出・縦型動画</strong><button id="closeProduction" style="margin-left:auto">閉じる</button></div>
+ <fieldset><legend>出力サイズ</legend>
+  <label><input type="checkbox" id="portrait"> 縦型ショート 9:16（720 × 1280）</label>
+  <div class="tools" id="cropTools" hidden><canvas id="cropView" width="180" height="320"></canvas>
+   <div><label>切り抜き位置 <output id="cropValue"></output><br>左 <input type="range" id="cropX" min="0" max="100"> 右</label>
+   <p><label>字幕位置 <select id="shortPosition"><option value="top">上</option><option value="bottom">下</option></select></label></p></div>
+  </div>
+ </fieldset>
+ <fieldset><legend>元動画の時刻に演出を追加</legend>
+  <div class="tools"><label>開始 <input id="effectAt" type="number" min="0" step="0.01"> 秒</label>
+   <select id="effectKind" aria-label="演出"><option value="zoom">ズーム 1.25倍</option><option value="chime">効果音・チャイム</option></select>
+   <label id="lengthLabel">長さ <input id="effectLength" type="number" min="0.1" max="60" step="0.1" value="2"> 秒</label>
+   <button id="addEffect" class="primary">追加</button></div>
+  <select id="effectList" aria-label="登録済みの演出"></select>
+  <div class="tools"><button id="goEffect">この時刻へ移動</button><button id="removeEffect">削除</button></div>
+ </fieldset>
+ <div class="tools"><button id="sampleEffect" class="primary">開始時刻の前後を試す</button><span id="effectMessage" role="status"></span></div>
+ <small>設定は自動保存されます。演出は追加後、本編の完成プレビューと書き出しに反映されます。通常再生では元動画を表示します。</small>
+</dialog>
 """
 
 SCRIPT = r"""
@@ -131,6 +166,21 @@ SCRIPT = r"""
   });
   items.sort((a,b)=>a.row.start-b.row.start);
   const fragment=document.createDocumentFragment();
+  for(const effect of track.effects||[]){
+   const end=effect.at+(effect.seconds??.32);
+   if(end<=origin||effect.at>=origin+span())continue;
+   const marker=document.createElement('button');
+   marker.className='timeline-block effect';
+   marker.textContent=effect.kind==='zoom'?'ズーム':'♪';
+   marker.title=fmt(effect.at)+' '+marker.textContent;
+   marker.onclick=()=>openProduction(effect);
+   position(marker,effect.at,end);
+   let lane=ends.findIndex(end=>end<=effect.at);
+   if(lane<0)lane=ends.length;
+   marker.style.top=(lane*32+2)+'px';
+   fragment.append(marker);
+   ends[lane]=end;
+  }
   for(const {row,index} of items){
    let lane=ends.findIndex(end=>end<=row.start);
    if(lane<0)lane=ends.length;
@@ -292,5 +342,84 @@ SCRIPT = r"""
  lanes.onpointerup=event=>{if(drag?.id===event.pointerId)finish(true)};
  lanes.onlostpointercapture=event=>{if(drag?.id===event.pointerId)finish(false)};
  document.addEventListener('keydown',event=>{if(drag&&event.key==='Escape')finish(false)});
+ const dialog=el('production'),list=el('effectList'),at=el('effectAt'),kind=el('effectKind');
+ const message=el('effectMessage'),portrait=el('portrait'),crop=el('cropX');
+ function paintCrop(){
+  el('cropTools').hidden=!portrait.checked;
+  el('cropValue').textContent=crop.value+'%';
+  if(!portrait.checked||v.readyState<2)return;
+  const width=Math.min(v.videoWidth,v.videoHeight*9/16),height=width*16/9;
+  el('cropView').getContext('2d').drawImage(v,(v.videoWidth-width)*crop.value/100,(v.videoHeight-height)/2,width,height,0,0,180,320);
+ }
+ onVideo('seeked',()=>{if(dialog.open)paintCrop()});
+ function refreshEffects(selected){
+  const effects=track.effects||[];
+  list.replaceChildren(...effects.map((effect,i)=>new Option(fmt(effect.at)+'  ·  '+
+   (effect.kind==='zoom'?'ズーム '+effect.seconds+'秒':'チャイム'),i)));
+  if(selected)list.selectedIndex=effects.indexOf(selected);
+  if(!effects.length)list.add(new Option('演出はまだありません'));
+  list.disabled=el('goEffect').disabled=el('removeEffect').disabled=!effects.length;
+  el('openProduction').textContent=(portrait.checked?'9:16':'縦型')+'・演出'+(effects.length?' ('+effects.length+')':'');
+  window.refreshTimeline();
+ }
+ function persist(selected){
+  message.textContent=saveDraft()?'保存済み':draft.textContent;
+  refreshEffects(selected);
+ }
+ function openProduction(effect){
+  resetSequence();
+  message.textContent='';
+  at.value=(effect?.at??v.currentTime).toFixed(2);
+  el('shortPosition').value=track.position;
+  refreshEffects(effect);
+  if(effect)list.onchange();
+  dialog.showModal();paintCrop();
+ }
+ portrait.checked=track.cropX!==undefined;
+ crop.value=track.cropX??50;
+ refreshEffects();
+ el('openProduction').onclick=()=>openProduction();
+ el('closeProduction').onclick=()=>dialog.close();
+ portrait.onchange=crop.onchange=()=>{
+  if(portrait.checked)track.cropX=Number(crop.value);else delete track.cropX;
+  paintCrop();persist();scheduleIntroFit();
+ };
+ crop.oninput=paintCrop;
+ el('shortPosition').onchange=()=>{
+  track.position=el('placement').value=el('shortPosition').value;rebuildLiveCues();persist();
+ };
+ kind.onchange=()=>{el('lengthLabel').hidden=kind.value!=='zoom'};
+ list.onchange=()=>{
+  const effect=track.effects[list.selectedIndex];
+  at.value=effect.at;kind.value=effect.kind;kind.onchange();
+  if(effect.seconds)el('effectLength').value=effect.seconds;
+  v.currentTime=effect.at;
+ };
+ el('goEffect').onclick=list.onchange;
+ el('removeEffect').onclick=()=>{
+  track.effects.splice(list.selectedIndex,1);persist();
+ };
+ function validTime(){
+  if(at.value!==''&&at.checkValidity()&&Number(at.value)<v.duration)return true;
+  message.textContent='動画内の開始時刻を指定してください。';return false;
+ }
+ el('addEffect').onclick=()=>{
+  if(!validTime())return;
+  const effect={kind:kind.value,at:Number(at.value)};
+  if(effect.kind==='zoom'){
+   const length=el('effectLength');
+   if(!length.value||!length.checkValidity()){message.textContent='長さは0.1〜60秒で指定してください。';return}
+   effect.seconds=Number(length.value);
+  }
+  const effects=track.effects??=[];
+  if(effects.length>=100){message.textContent='演出は100件までです。';return}
+  if(effects.some(item=>item.at===effect.at&&item.kind===effect.kind)){message.textContent='同じ演出が登録済みです。';return}
+  effects.push(effect);effects.sort((a,b)=>a.at-b.at);persist(effect);
+ };
+ el('sampleEffect').onclick=()=>{
+  if(!validTime())return;
+  const time=Number(at.value);
+  dialog.close();renderPreview([Math.max(0,time-1),Math.min(v.duration,time+4)]);
+ };
 })();
 """

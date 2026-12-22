@@ -72,10 +72,58 @@ def duration_of(path):
     return media_info(path)[0]
 
 
+def framing(crop_x, effects, start, end):
+    filters = []
+    source = '[0:v:0]'
+    if crop_x is not None:
+        filters.append(f'{source}crop=w=min(iw\\,ih*9/16/sar):h=min(ih\\,iw*sar*16/9):'
+                       f'x=(iw-ow)*{crop_x}/100:y=(ih-oh)/2,scale=720:1280,setsar=1[portrait]')
+        source = '[portrait]'
+    periods = []
+    for effect in effects:
+        if effect['kind'] == 'zoom':
+            a = max(start, effect['at']) - start
+            b = min(end, effect['at'] + effect['seconds']) - start
+            if b > a:
+                periods.append(f'gte(t,{a:.6f})*lt(t,{b:.6f})')
+    if periods:
+        filters.extend([f'{source}split=3[base][detail][ref]',
+                        '[detail]crop=iw*0.8:ih*0.8[center]',
+                        '[center][ref]scale=rw:rh[enlarged]',
+                        f"[base][enlarged]overlay=enable='{'+'.join(periods)}'[zoomed]"])
+        source = '[zoomed]'
+    return filters, source
+
+
+def sound_effects(effects, start, end, has_audio):
+    # Keep the same audio stream layout across segments, including silent sources.
+    filters = []
+    inputs = ['[0:a:0]']
+    if not has_audio:
+        filters.append(f'anullsrc=r=48000:cl=stereo:d={end-start}[silence]')
+        inputs = ['[silence]']
+    for effect in effects:
+        if effect['kind'] == 'chime' and start <= effect['at'] < end:
+            delay = round((effect['at']-start)*1000)
+            label = f'[tone{len(inputs)}]'
+            filters.append('sine=f=1046:r=48000:d=0.32,afade=t=in:d=0.01,'
+                           f'afade=t=out:st=0.04:d=0.28,adelay={delay}{label}')
+            inputs.append(label)
+    if len(inputs) > 1:
+        filters.append(''.join(inputs) + f'amix=inputs={len(inputs)}:duration=first:normalize=0[aout]')
+        return filters, '[aout]'
+    return filters, '0:a:0' if has_audio else '[silence]'
+
+
 def run_local_clip(request, emit, cancel=None):
     request.validate()
     source = Path(request.url)
     duration, caption_width = media_info(source)
+    crop_x = (request.captions or {}).get('cropX')
+    if crop_x is not None:
+        caption_width = 405
+    effects = (request.captions or {}).get('effects', [])
+    chimes = any(effect['kind'] == 'chime' for effect in effects)
     intervals = list(request.intervals)
     from clip_downloader.captions import intro_layout, intro_text
 
@@ -106,7 +154,7 @@ def run_local_clip(request, emit, cancel=None):
         music = music_path()
     has_music = (bool(opening) and music.is_file()) or ending
     has_audio = True
-    if has_music:
+    if has_music or chimes:
         probe = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-i', str(source)],
                                capture_output=True, text=True, encoding='utf8', errors='replace',
                                check=False, timeout=30,
@@ -158,7 +206,7 @@ def run_local_clip(request, emit, cancel=None):
                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                                   "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                                   "-c:a", "aac" if len(intervals) == 1 and not ending else "pcm_s16le"]
-                if has_music:
+                if has_music or chimes:
                     command += ["-ar", "48000", "-ac", "2"]
                 title_card = index == title_index
                 captions = request.captions
@@ -180,19 +228,23 @@ def run_local_clip(request, emit, cancel=None):
                 subs = write_ass(Path(work) / 'captions.ass', captions, start, end,
                                  caption_width, centered=title_card)
                 overlay = icon_filter(Path(work), captions, start, end, caption_width)
-                graph = ''
-                video = '[0:v:0]'
+                body = index >= len(opening)
+                filters, video = framing(crop_x, effects if body else [], start, end)
+                if subs:
+                    filters.append(video + 'ass=captions.ass[captioned]')
+                    video = '[captioned]'
                 icons = []
                 if overlay:
-                    graph, video, icons = overlay
+                    overlay_graph, output_video, icons = overlay
+                    filters.append(overlay_graph.replace('[0:v:0]', video))
+                    video = output_video
                     before_output = command.index('-t')
                     command[before_output:before_output] = [arg for icon in icons for arg in ('-i', icon)]
-                    if subs:
-                        graph = '[0:v:0]ass=captions.ass[captioned];' + graph.replace('[0:v:0]', '[captioned]')
-                elif subs:
-                    graph = '[0:v:0]ass=captions.ass[captioned]'
-                    video = '[captioned]'
-                if has_music and (index < len(opening) or not has_audio):
+                if body and chimes:
+                    sounds, audio_map = sound_effects(effects, start, end, has_audio)
+                    filters.extend(sounds)
+                    command[command.index('0:a?')] = audio_map
+                elif has_music and (index < len(opening) or not has_audio):
                     audio_index = len(icons)+1
                     before_output = command.index('-t')
                     command[before_output:before_output] = [
@@ -211,10 +263,10 @@ def run_local_clip(request, emit, cancel=None):
                         audio += ';[0:a][music]amix=inputs=2:duration=first:normalize=0[aout]'
                     else:
                         audio += ';[music]anull[aout]'
-                    graph = graph+';'+audio if graph else audio
+                    filters.append(audio)
                     command[command.index('0:a?')] = '[aout]'
-                if graph:
-                    (Path(work) / 'overlay.txt').write_text(graph, encoding='utf-8')
+                if filters:
+                    (Path(work) / 'overlay.txt').write_text(';'.join(filters), encoding='utf-8')
                     if video != '[0:v:0]':
                         command[command.index('0:v:0')] = video
                     command += ['-filter_complex_script', 'overlay.txt']
@@ -230,6 +282,8 @@ def run_local_clip(request, emit, cancel=None):
                 if not dimensions:
                     raise ValueError('アウトロ用の動画サイズを取得できません。')
                 width, height = map(int, dimensions.groups())
+                if crop_x is not None:
+                    width, height = 720, 1280
                 poster = card(Path(work) / 'outro.png', width, height)
                 part = Path(work) / 'outro.mkv'
                 render(base + ['-loop', '1', '-framerate', rate[1] if rate else '30', '-i', str(poster),

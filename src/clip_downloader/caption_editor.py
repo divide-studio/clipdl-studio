@@ -11,6 +11,14 @@ CONTROLS = '''
 <option value="both">日本語＋英語</option><option value="ja">日本語</option><option value="en">英語</option></select></label>
 <label>位置 <select id="placement"><option value="bottom">下</option><option value="top">上</option></select></label>
 <label>文字サイズ <select id="captionSize"><option value="26">小</option><option value="34">標準</option><option value="44">大</option></select></label><label><input id="showIcons" type="checkbox">アイコンを表示</label><label title="オフにすると再生中のTLを編集対象として選択します"><input id="playbackPreviewOnly" type="checkbox">再生中TLは仮選択のみ</label><div class="cue-navigation"><button type="button" id="previousCue">前の字幕</button><button type="button" id="nextCue">次の字幕</button><button type="button" id="commentaryAtPlayhead">解説を追加</button></div></div>
+<div id="presetTools" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+ <label>字幕背景 <input id="panelColor" type="color" style="width:48px"></label>
+ <input id="presetName" maxlength="40" placeholder="プリセット名" aria-label="プリセット名" style="width:10em">
+ <button id="savePreset">デザインを保存</button>
+ <select id="presetList" aria-label="保存したデザイン" style="max-width:14em"></select>
+ <button id="applyPreset">適用</button><button id="deletePreset">削除</button>
+ <small id="presetStatus" role="status">位置・サイズ・アイコン表示・背景色を保存します。</small>
+</div>
 <div class="cue-panes"><section class="cue-pane"><div class="bulk-speakers">
 <label><input id="hideHiddenTL" type="checkbox">非表示TLを一覧から隠す</label>
 <label><input id="unassignedOnly" type="checkbox">話者未選択のみ</label>
@@ -500,7 +508,7 @@ function scheduleIntroFit(event){
   const note=el('introFitStatus');
   try{
    const response=await fetch('intro-layout',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({captions:track,width:v.videoWidth&&v.videoHeight?720*v.videoWidth/v.videoHeight:1280})});
+    body:JSON.stringify({captions:track,width:track.cropX!==undefined?405:v.videoWidth&&v.videoHeight?720*v.videoWidth/v.videoHeight:1280})});
    const layout=await response.json();if(generation!==introFitRevision)return;
    if(!response.ok)throw Error(layout.error);
    note.textContent='自動調整：見出し '+layout.size+'px（720p基準）・'+layout.title.split('\n').length+'行';
@@ -652,6 +660,7 @@ function placeIcon(){
  const w=v.videoWidth*scale,h=v.videoHeight*scale;
  const size=Math.min(w*.065,h*.12);
  for(const panel of document.querySelectorAll('.caption-panel')){
+  if(track.panelColor)panel.style.backgroundColor=track.panelColor+'99';
   const top=panel.dataset.edge==='top';
   const cues=visibleCues().filter(c=>c._top===top);
   panel.hidden=track.mode==='off'||!cues.length;
@@ -930,6 +939,42 @@ el('iconFile').onchange=async event=>{
  }catch(err){status.textContent='画像を読み込めませんでした。'}
 };
 el('showIcons').checked=track.showIcons!==false;
+el('showIcons').closest('.control-row').append(el('presetTools'));
+el('panelColor').value=track.panelColor||'#060a11';
+el('panelColor').onchange=()=>{track.panelColor=el('panelColor').value;placeIcon();saveDraft()};
+{
+ const list=el('presetList'),name=el('presetName'),note=el('presetStatus');
+ let presets=initial.presets||[];
+ function populate(selected){
+  list.replaceChildren(...presets.map(item=>new Option(item.name,item.name)));
+  if(!presets.length)list.add(new Option('未登録',''));
+  if(selected)list.value=selected;
+  list.disabled=el('applyPreset').disabled=el('deletePreset').disabled=!presets.length;
+ }
+ populate();
+ async function changePreset(remove){
+  const key=remove?list.value:name.value.trim();
+  if(!key){note.textContent='プリセット名を入力してください。';return}
+  if((remove||presets.some(p=>p.name===key))&&!confirm('「'+key+'」を'+(remove?'削除':'上書き')+'しますか？'))return;
+  const style={size:track.size,position:track.position,showIcons:track.showIcons!==false,panelColor:el('panelColor').value};
+  try{
+   const response=await fetch('preset',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:key,style,delete:remove})});
+   const result=await response.json();
+   if(!response.ok)throw Error(result.error);
+   presets=result;populate(remove?null:key);name.value='';
+   note.textContent=remove?'削除しました。':'他の動画でも使えるように保存しました。';
+  }catch(error){note.textContent=error.message}
+ }
+ el('savePreset').onclick=()=>changePreset(false);
+ el('deletePreset').onclick=()=>changePreset(true);
+ el('applyPreset').onclick=()=>{
+  Object.assign(track,presets[list.selectedIndex].style);
+  el('captionSize').value=track.size;el('placement').value=track.position;
+  el('showIcons').checked=track.showIcons;el('panelColor').value=track.panelColor;
+  rebuildLiveCues();note.textContent=saveDraft()?'適用しました。':draft.textContent;
+ };
+}
 el('showIcons').onchange=()=>{track.showIcons=el('showIcons').checked;rebuildLiveCues();saveDraft()};
 el('language').value=track.mode;el('placement').value=track.position;el('captionSize').value=track.size;
 for(const [id,key] of [['language','mode'],['placement','position'],['captionSize','size']]){
@@ -1108,12 +1153,14 @@ el('removeCue').onclick=()=>{
 };
 refreshCueList();rebuildLiveCues();
 loadCatalog('speakers').catch(err=>{status.textContent=err.message});
-el('previewCut').onclick=async()=>{
+el('previewCut').onclick=()=>renderPreview();
+async function renderPreview(sample=null){
  if(renderId){status.textContent='進行中の書き出しを完了またはキャンセルしてください。';return}
  const button=el('previewCut'),progress=el('previewProgress');button.disabled=true;
- try{const intervals=ranges.length?ranges:[bounds()];
+ try{const intervals=sample?[sample]:ranges.length?ranges:[bounds()];
+ const captions=sample?{...track,intro:{title:'',ids:[]},outro:false}:track;
  const response=await fetch('preview',{method:'POST',headers:{'Content-Type':'application/json'},
- body:JSON.stringify({ranges:intervals,captions:track,rangeTitles:ranges.length?titles:['']})});const accepted=await response.json();
+ body:JSON.stringify({ranges:intervals,captions,rangeTitles:!sample&&ranges.length?titles:['']})});const accepted=await response.json();
  if(!response.ok)throw Error(accepted.error);
  monitorRender(accepted.id);
  progress.textContent='完成プレビューを準備中…';

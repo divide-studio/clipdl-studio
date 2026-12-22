@@ -13,6 +13,30 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_caption_presets_shared_between_videos_without_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = PreviewServer(Path(directory) / 'drafts.db')
+            self.addCleanup(server.close)
+            videos = [Path(directory) / name for name in ('one.mp4', 'two.mp4')]
+            for video in videos:
+                video.touch()
+            first, second = [server.add(video, directory, {}, studio=True) for video in videos]
+            style = {'size': 34, 'position': 'top', 'panelColor': '#202040', 'showIcons': False}
+
+            def change(**fields):
+                payload = json.dumps(dict(name='字幕', **fields)).encode()
+                with urlopen(Request(first+'preset', payload, {'Content-Type': 'application/json'})) as response:
+                    return json.load(response)
+            saved = change(style=dict(style, rows=['private'], cropX=5))
+            self.assertEqual(saved, [{'name': '字幕', 'style': style}])
+            with urlopen(second) as response:
+                page = response.read().decode()
+            state = json.loads(html.unescape(re.search(r'data-state="([^"]+)"', page)[1]))
+            self.assertEqual(state['presets'], saved)
+            with self.assertRaises(HTTPError):
+                change(style=dict(style, panelColor='bad'))
+            self.assertEqual(change(delete=True), [])
+
     def test_waveform_uses_source_time_across_windows(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'audio.wav'

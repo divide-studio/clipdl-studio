@@ -44,6 +44,18 @@ def recycle_file(path, owner=0):
         raise OSError("削除がキャンセルされたか、ごみ箱へ移動できませんでした。")
 
 
+def confirm_recycle_video(path, parent):
+    if not messagebox.askyesno("動画を削除", f"次の動画ファイルをごみ箱へ移しますか？\n\n{path}",
+                               parent=parent, default="no"):
+        return False
+    try:
+        recycle_file(path, parent.winfo_id())
+    except OSError as error:
+        messagebox.showerror("削除できません", str(error), parent=parent)
+        return False
+    return True
+
+
 def list_downloads(directory):
     root = Path(directory)
     if not directory.strip() or not root.is_absolute() or not root.is_dir():
@@ -71,7 +83,9 @@ def interval_text(record):
 
 
 class DownloadLibrary:
-    def __init__(self, notebook, directory, submit_clip, analyze=None, cancel_clip=None):
+    def __init__(self, notebook, directory, submit_clip, analyze=None, cancel_clip=None, *, lite=False, english=False):
+        self.lite = lite
+        self.english = english
         self.analyze = analyze
         self.submit_clip = submit_clip
         self.cancel_clip = cancel_clip
@@ -100,6 +114,9 @@ class DownloadLibrary:
             row=1, column=0, sticky="w", pady=(0, 10))
         actions = ttk.Frame(self.frame)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        if lite:
+            ttk.Button(actions, text="MP4を開く", style="Primary.TButton",
+                       command=self.choose_mp4).pack(side="left", padx=(0, 10))
         ttk.Label(actions, text="検索").pack(side="left", padx=(0, 8))
         ttk.Entry(actions, textvariable=self.search, width=12).pack(side="left", fill="x", expand=True)
         ttk.Button(actions, text="更新", command=self.refresh).pack(side="left", padx=10)
@@ -273,7 +290,7 @@ class DownloadLibrary:
             captions = draft.get('captions', record['initial_track'])
             if not captions or not captions.get('rows'):
                 raise ValueError('書き出す字幕がありません。解析結果を確認してください。')
-            captions = dict(captions, outro=captions.get('outro', music_path().is_file()))
+            captions = dict(captions, outro=captions.get('outro', not self.lite and music_path().is_file()))
             if captions['outro'] and not music_path().is_file():
                 raise ValueError('設定でアウトロ音源を登録するか、字幕編集でアウトロをオフにしてください。')
             pairs = draft.get('ranges')
@@ -291,9 +308,15 @@ class DownloadLibrary:
             (status or self.status).set('書き出しできません：'+str(error))
             messagebox.showerror('書き出しできません', str(error), parent=self.frame)
 
+    def choose_mp4(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(parent=self.root, title="範囲クリップ・TL編集", filetypes=[("MP4", "*.mp4")])
+        if path:
+            self.open_player(Path(path), {"title": Path(path).stem}, studio=True)
+
     def ensure_preview(self):
         if self.preview is None:
-            self.preview = PreviewServer()
+            self.preview = PreviewServer(lite=self.lite, english=self.english)
             self.frame.winfo_toplevel().bind("<Destroy>", self.close_preview, add="+")
 
     def open_player(self, path, record, subtitles=None, *, studio=False):
@@ -302,7 +325,7 @@ class DownloadLibrary:
                 raise FileNotFoundError("元動画が見つかりません。")
             self.ensure_preview()
             url = self.preview.add(path, self.directory.get(), record, subtitles=subtitles, studio=studio)
-            self.players.append(EmbeddedPlayer(url, studio=studio))
+            self.players.append(EmbeddedPlayer(url, studio=studio, lite=self.lite, english=self.english))
             self.on_open_player(path, record, subtitles, studio)
             self.status.set("アプリ内プレーヤーで範囲を指定してください。")
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
@@ -361,14 +384,8 @@ class DownloadLibrary:
         path = self.selected_path()
         if path is None:
             return
-        if not messagebox.askyesno("動画を削除", f"次の動画をごみ箱へ移しますか？\n\n{path.name}",
-                                   parent=self.frame):
-            return
-        try:
-            recycle_file(path, self.frame.winfo_id())
-        except OSError as error:
-            messagebox.showerror("削除できません", str(error), parent=self.frame)
-        self.refresh()
+        if confirm_recycle_video(path, self.frame):
+            self.refresh()
 
     def properties(self):
         path = self.selected_path()

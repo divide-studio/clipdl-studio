@@ -1,17 +1,21 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$Lite)
+$manifest = if ($Lite) { 'dist/latest-lite.json' } else { 'dist/latest-build.json' }
+$expected = if ($Lite) { 'ClipDLStudioLite.exe' } else { 'ClipDLStudio.exe' }
+$brand = if ($Lite) { 'ClipDL Studio Lite' } else { 'ClipDL Studio' }
+$ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path $PSScriptRoot -Parent
-$latestBuild = Get-Content -LiteralPath (Join-Path $repositoryRoot 'dist/latest-build.json') -Raw | ConvertFrom-Json
+$latestBuild = Get-Content -LiteralPath (Join-Path $repositoryRoot $manifest) -Raw | ConvertFrom-Json
 $executablePath = (Resolve-Path -LiteralPath $latestBuild.executable).ProviderPath
 $distributionRoot = [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'dist')) + [IO.Path]::DirectorySeparatorChar
 if (-not $executablePath.StartsWith($distributionRoot, [StringComparison]::OrdinalIgnoreCase) -or
-    [IO.Path]::GetFileName($executablePath) -ne 'ClipDLStudio.exe') {
+    [IO.Path]::GetFileName($executablePath) -ne $expected) {
     throw 'The latest executable must be a ClipDLStudio build inside this repository.'
 }
 $desktopDirectory = [Environment]::GetFolderPath('Desktop')
 if (-not $desktopDirectory -or -not (Test-Path -LiteralPath $desktopDirectory -PathType Container)) {
     throw 'The Windows desktop directory is unavailable.'
 }
-$shortcutPath = Join-Path $desktopDirectory 'ClipDL Studio.lnk'
+$shortcutPath = Join-Path $desktopDirectory "$brand.lnk"
 $shortcutShell = New-Object -ComObject WScript.Shell
 try {
     $shortcut = $shortcutShell.CreateShortcut($shortcutPath)
@@ -23,7 +27,7 @@ try {
     $shortcut.Arguments = ''
     $shortcut.WorkingDirectory = Split-Path $executablePath -Parent
     $shortcut.IconLocation = $executablePath + ',0'
-    $shortcut.Description = 'ClipDL Studio - latest local build'
+    $shortcut.Description = "$brand - latest local build"
     $shortcut.Save()
     Write-Host "Updated shortcut: $shortcutPath"
 } finally {

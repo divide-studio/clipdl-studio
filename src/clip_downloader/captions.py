@@ -12,6 +12,12 @@ from PIL import Image, ImageFont, ImageOps
 from clip_downloader.speaker_colors import COLORS
 
 
+def validate_anchor(anchor):
+    if (not isinstance(anchor, list) or len(anchor) != 2
+            or any(type(n) not in (float, int) or not 0 <= n <= 1 for n in anchor)):
+        raise ValueError('字幕の配置座標を確認してください。')
+
+
 def caption_track(data):
     if data is None:
         return None
@@ -86,6 +92,12 @@ def caption_track(data):
         if not isinstance(name, str) or len(name) > 80:
             raise ValueError('話者名が不正です。')
         icon_bytes(encoded)
+    anchors = data.get('speakerAnchors', {})
+    if (not isinstance(anchors, dict) or len(anchors) > 256
+            or any(not isinstance(name, str) or not 1 <= len(name) <= 80 for name in anchors)):
+        raise ValueError('話者の配置を確認してください。')
+    for anchor in anchors.values():
+        validate_anchor(anchor)
     reference_times = set(points)
     for row in rows:
         if isinstance(row, dict) and not isinstance(row.get('highlight', False), bool):
@@ -106,6 +118,8 @@ def caption_track(data):
                 or not 0 <= row['start'] < row['end']
                 or any(not isinstance(row[k], str) or len(row[k]) > 4000 for k in ('ja', 'en'))):
             raise ValueError('字幕の時刻または本文を確認してください。')
+        if 'anchor' in row:
+            validate_anchor(row['anchor'])
     return data
 
 
@@ -254,6 +268,16 @@ def row_languages(track, row):
     return ('en', 'ja') if track['mode'] == 'both' else (track['mode'],)
 
 
+def panel_origin(track, row, width, height, elapsed):
+    """Store fractions of available travel so different aspect ratios keep panels in frame."""
+    anchor = row.get('anchor') or track.get('speakerAnchors', {}).get(row.get('speaker'))
+    if anchor:
+        return width*.296*anchor[0], max(0, 720-height)*anchor[1]
+    edge = track.get('speakerPositions', {}).get(row.get('speaker'), track['position'])
+    top = (edge == 'top') != bool(row.get('commentary_only'))
+    return width*.148, section_top(track, width, elapsed) if top else max(720*.04, 720*.96-height)
+
+
 def display_rows(track):
     """End a caption when the next visible caption in its lane begins."""
     lanes = {True: [], False: []}
@@ -363,9 +387,7 @@ def write_ass(path, track, start, end, width=1280, *, centered=False):
         text_height = sum(line['height'] for line in lines)
         icon_size = min(width*.065, 720*.12)*scale if spoken else 0
         panel_height = max(icon_size, text_height) + 24
-        top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
-        panel_y = section_top(track, width, a) if top else max(720*.04, 720*.96-panel_height)
-        x = width*.148
+        x, panel_y = panel_origin(track, row, width, panel_height, a)
         shape = panel_path(width*.704, panel_height, radius=18.667)
         prefix = f'{ass_time(a)},{ass_time(b)},Default,,0,0,0,,'
         panel_color = track.get('panelColor', '#060a11')
@@ -376,9 +398,9 @@ def write_ass(path, track, start, end, width=1280, *, centered=False):
             label = ass_text(profile.get('en') or row['speaker'])
             color = profile.get('color', COLORS.get(row['speaker'], '#ffbd59'))
             bgr = color[5:7]+color[3:5]+color[1:3]
-            events.append('Dialogue: 2,' + prefix + rf'{{\an8\pos({width*.208-icon_size/2:.3f},{panel_y+12+icon_size:.3f})\fs12\bord1\3c&H000000&\1c&H{bgr}&}}{label}')
-        left = width*(.228 if spoken else .158)
-        right = width*.842
+            events.append('Dialogue: 2,' + prefix + rf'{{\an8\pos({x+max(width*.06, icon_size)-icon_size/2:.3f},{panel_y+12+icon_size:.3f})\fs12\bord1\3c&H000000&\1c&H{bgr}&}}{label}')
+        left = x + width*(.08 if spoken else .01)
+        right = x + width*.694
         text_x = left + max(0, (right-left-text_width)/2)
         text_y = panel_y + (panel_height-text_height)/2
         for line in lines:
@@ -460,12 +482,11 @@ def icon_filter(work, track, start, end, width=1280):
             continue
         a, b = max(start, row['start'])-start, min(end, row['end'])-start
         if b > a:
-            top = (track.get('speakerPositions', {}).get(row.get('speaker'), track['position']) == 'top') != bool(row.get('commentary_only'))
             lines = caption_lines(track, row, width)
             block = max(min(width*.065,720*.12), sum(line['height'] for line in lines))
-            y = (section_top(track, width, a)/720 if top else max(.04,.96-(block+24)/720))+12/720
-            grouped.setdefault((name, y), []).append((a, b))
-    for index, ((name, y), periods) in enumerate(grouped.items()):
+            x, y = panel_origin(track, row, width, block+24, a)
+            grouped.setdefault((name, x/width+max(.06, min(.065, 720*.12/width)), (y+12)/720), []).append((a, b))
+    for index, ((name, x, y), periods) in enumerate(grouped.items()):
         encoded = track['icons'][name]
         periods.sort()
         merged = []
@@ -483,7 +504,7 @@ def icon_filter(work, track, start, end, width=1280):
                         (f"[{len(inputs)}:v]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
                         f"a='alpha(X,Y)*clip(W/2-sqrt(pow(X+0.5-W/2,2)+pow(Y+0.5-H/2,2)),0,1)'[round{index}];"
                         f'[round{index}][ref{index}]scale=w=min(rw*0.065\\,rh*0.12):h=ow[badge{index}]'),
-                        f"[base{index}][badge{index}]overlay=x=W*0.208-w:y={y}:enable='{enabled}'[v{index}]"])
+                        f"[base{index}][badge{index}]overlay=x=W*{x:.8f}-w:y={y}:enable='{enabled}'[v{index}]"])
         video = f'[v{index}]'
     if not filters:
         return None

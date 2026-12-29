@@ -52,12 +52,12 @@ body.preview-mode #timeline{display:none}
   <button id="timelineBack" aria-label="前の区間">‹</button>
   <button id="timelineCenter">再生位置へ</button>
   <button id="timelineNext" aria-label="次の区間">›</button>
-  <button id="timelineOut" aria-label="タイムラインを縮小">−</button>
+  <button id="timelineOut" title="縮小（Ctrl＋←）" aria-label="タイムラインを縮小">−</button>
   <span id="timelineScale"></span>
-  <button id="timelineIn" aria-label="タイムラインを拡大">＋</button>
+  <button id="timelineIn" title="拡大（Ctrl＋→）" aria-label="タイムラインを拡大">＋</button>
  </div>
  <div id="timelineTracks">
-  <canvas id="timelineAudio" aria-label="音声波形と時刻目盛り。クリックで再生位置を移動"></canvas>
+  <canvas id="timelineAudio" tabindex="0" title="2本指の横スクロール・ホイールで時間移動 · ピンチまたは Ctrl＋ホイールで拡大縮小 · Ctrl＋→で拡大、Ctrl＋←で縮小" aria-label="音声波形と時刻目盛り。クリックで再生位置を移動"></canvas>
   <div id="timelineLanes"></div>
   <div id="timelineCursor"></div>
  </div>
@@ -84,15 +84,12 @@ body.preview-mode #timeline{display:none}
 </dialog>
 """
 
-SCRIPT = r"""
-;(() => {
- const panel=el('timeline'), canvas=el('timelineAudio'), lanes=el('timelineLanes');
- el('symbolBar').before(panel);
+WAVEFORM = r"""
  const {seconds,rate}=initial.waveform;
  const cache=new Map();
  let fetching=false;
  const levels=[5,10,20,40,80];
- let level=2, origin=0, drag=null, selectedRow=null, pendingFrame=0;
+ let level=2, origin=0, drag=null;
  const span=()=>Math.min(levels[level],v.duration);
  const fraction=time=>(time-origin)/span();
  const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
@@ -141,7 +138,7 @@ SCRIPT = r"""
    else if(peaks.length)hasData=true;
   }
   if(!drag)el('timelineInfo').textContent=pending?'波形を読み込み中…':
-   hasData?'波形で移動 · 字幕の両端をドラッグして調整':'音声波形なし · 字幕の時刻は編集できます';
+   hasData?waveHint:'音声波形なし · 時刻は編集できます';
   ctx.fillStyle='#267799';
   const step=span()*rate/width;
   for(let x=0;x<width;x++){
@@ -155,6 +152,15 @@ SCRIPT = r"""
    ctx.fillRect(x,middle-amplitude,1,2*amplitude);
   }
  }
+"""
+
+SCRIPT = r"""
+;(() => {
+ const panel=el('timeline'), canvas=el('timelineAudio'), lanes=el('timelineLanes');
+ el('symbolBar').before(panel);
+ const waveHint='波形で移動 · 字幕の両端をドラッグして調整';
+ let selectedRow=null,pendingFrame=0;
+""" + WAVEFORM + r"""
  function position(block,start,end){
   block.style.left=100*fraction(start)+'%';
   block.style.width=100*(end-start)/span()+'%';
@@ -221,6 +227,8 @@ SCRIPT = r"""
  }
  function show(start){
   if(!available()||drag)return;
+  // Skip levels that would show the same full clip on short videos.
+  while(level>0 && levels[level-1]>=v.duration)level--;
   origin=clamp(start,0,v.duration-span());
   el('timelineScale').textContent=Number(span().toFixed(1))+'秒';
   el('timelineBack').disabled=origin===0;
@@ -280,14 +288,55 @@ SCRIPT = r"""
  el('timelineBack').onclick=()=>show(origin-span()*.8);
  el('timelineNext').onclick=()=>show(origin+span()*.8);
  el('timelineCenter').onclick=()=>show(v.currentTime-span()/2);
- function zoomBy(delta){
-  const anchor=clamp(fraction(v.currentTime),0,1);
+ function zoomBy(delta,anchor=clamp(fraction(v.currentTime),0,1)){
+  if(!available()||drag||panel.classList.contains('folded'))return;
+  if(delta>0&&span()>=v.duration)return;
   const time=origin+anchor*span();
   level=clamp(level+delta,0,levels.length-1);
   show(time-anchor*span());
  }
  el('timelineIn').onclick=()=>zoomBy(-1);
  el('timelineOut').onclick=()=>zoomBy(1);
+ // Precision touchpads report pinch as a stream of Ctrl+wheel deltas.
+ let wheelSum=0,lastWheel=-Infinity;
+ el('timelineTracks').addEventListener('wheel',event=>{
+  if(!available()||event.altKey||event.metaKey)return;
+  const unit=event.deltaMode===1?16:event.deltaMode===2?100:1;
+  if(!event.ctrlKey){
+   // Horizontal travel follows the waveform scale. Leave vertical lane scrolling alone.
+   const horizontal=Math.abs(event.deltaX)>Math.abs(event.deltaY);
+   if(!horizontal&&(event.target!==canvas||!event.deltaY))return;
+   event.preventDefault();
+   if(drag||event.buttons)return;
+   wheelSum=0;
+   const distance=horizontal?event.deltaX/canvas.getBoundingClientRect().width:event.deltaY/2000;
+   if(sequence||outroActive)resetSequence();
+   else v.pause();
+   stopAt=null;
+   v.currentTime=clamp(v.currentTime+distance*unit*span(),0,v.duration);
+   follow();
+   return;
+  }
+  if(!event.deltaY)return;
+  event.preventDefault();
+  if(drag)return;
+  const delta=event.deltaY*unit;
+  if(event.timeStamp-lastWheel>200||wheelSum*delta<0)wheelSum=0;
+  lastWheel=event.timeStamp;
+  wheelSum+=delta;
+  if(Math.abs(wheelSum)<24)return;
+  const rect=canvas.getBoundingClientRect();
+  zoomBy(Math.sign(wheelSum),clamp((event.clientX-rect.left)/rect.width,0,1));
+  wheelSum=0;
+ },{passive:false});
+ document.addEventListener('keydown',event=>{
+  if(!event.ctrlKey||event.shiftKey||event.altKey||event.metaKey||event.isComposing||
+     event.defaultPrevented||!['ArrowRight','ArrowLeft'].includes(event.key)||
+     event.target.isContentEditable||event.target.closest?.('input,textarea,select,dialog')||
+     document.querySelector('dialog[open]')||!available()||panel.classList.contains('folded'))return;
+  event.preventDefault();
+  zoomBy(event.key==='ArrowRight'?-1:1);
+ });
  canvas.onpointerdown=event=>{
   if(event.button!==0||!available())return;
   resetSequence();stopAt=null;

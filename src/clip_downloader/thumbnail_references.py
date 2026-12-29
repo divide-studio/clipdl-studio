@@ -4,11 +4,31 @@ import math
 import os
 import subprocess
 import tempfile
+import threading
+from functools import lru_cache
 from pathlib import Path
 
 import imageio_ffmpeg
 
 from clip_downloader.local_clip import media_info
+
+_DECODERS = threading.BoundedSemaphore(2)
+
+
+def candidate_frame(source, milliseconds):
+    return _frame(source, Path(source).stat().st_mtime_ns, milliseconds)
+
+
+@lru_cache(maxsize=100)
+def _frame(source, modified, milliseconds):
+    """Return one small, temporary image without writing a thumbnail to the project."""
+    with _DECODERS:
+        return subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-ss', str(milliseconds / 1000),
+            '-i', str(source), '-frames:v', '1', '-vf', 'scale=192:108:force_original_aspect_ratio=decrease',
+            '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1',
+        ], capture_output=True, timeout=15, check=True,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0).stdout
 
 
 def reference_folder(source, directory):

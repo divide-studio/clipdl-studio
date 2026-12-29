@@ -16,7 +16,8 @@ from clip_downloader.jobs import DownloadQueue
 
 
 class AnalysisPanel:
-    def __init__(self, notebook, saved, save_settings):
+    def __init__(self, notebook, saved, save_settings, *, lite=False):
+        self.on_completed = lambda path: None
         self.notebook = notebook
         self.save_settings = save_settings
         self.saved = saved if isinstance(saved, dict) else {}
@@ -89,7 +90,8 @@ class AnalysisPanel:
         self.save_button.pack(side="left", padx=(0, 8))
         self.submit_button = ttk.Button(actions, text="解析キューに追加", command=self.submit)
         self.submit_button.pack(side="left")
-        ttk.Button(actions, text="字幕から候補を探す", command=self.open_candidates).pack(side="left", padx=8)
+        if not lite:
+            ttk.Button(actions, text="字幕から候補を探す", command=self.open_candidates).pack(side="left", padx=8)
         ttk.Button(actions, text="選択を停止", command=self.cancel_selected).pack(side="left", padx=8)
         ttk.Button(actions, text="元動画を再生", command=self.play_source).pack(side="right", padx=8)
         ttk.Button(actions, text="結果フォルダ", command=self.open_result).pack(side="right")
@@ -220,6 +222,19 @@ class AnalysisPanel:
             return
         self.status.set("設定を保存しました。次回起動時も使用します。追加済みの解析には影響しません。")
 
+    def submit_export(self, result, config, review):
+        """Queue the entire new MP4 without altering the user's current source or range."""
+        request = AnalysisRequest(
+            result["output"], model=config["model"], device=config["device"],
+            hotwords=tuple(config["hotwords"]), corrections=dict(config["corrections"]),
+            source={k: result[k] for k in ("output", "title", "source_url") if k in result},
+            mode=config["mode"], prepare_playback=config["prepare_playback"], auto_review=review)
+        job = self.queue.add(request)
+        self.table.insert("", "end", iid=job.id)
+        self.queue.launch_pending()
+        self.refresh(job)
+        return job
+
     def submit(self):
         try:
             configuration = self.read_configuration()
@@ -282,7 +297,15 @@ class AnalysisPanel:
             result = (job.terminal or {}).get("result", {})
             if job.state == "done":
                 job.progress = f"完了 / 字幕 {result['subtitle_count']}件"
-                self.status.set(f"保存しました: {result['output']}")
+                self.on_completed(result["output"])
+                if "review_error" in result:
+                    job.progress += " / AI補正失敗・文字起こし保存済み"
+                    self.status.set(result["review_error"])
+                else:
+                    if "review" in result:
+                        review = result["review"]
+                        job.progress += f" / AI修正 {review['fixed']}件・要確認 {review['checks']}件"
+                    self.status.set(f"保存しました: {result['output']}")
             else:
                 self.status.set(job.progress)
         self.refresh(job)

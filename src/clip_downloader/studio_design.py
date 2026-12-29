@@ -204,8 +204,9 @@ function setupStudio(){
  }
  for(const key in groups)el(key+'Tab').onclick=()=>show(key);
  show('topic');
- const release=el('releaseOpen'),original=release.parentElement;
+ const release=el('releaseOpen'),original=release?.parentElement;
  function placeRelease(){
+  if(!release)return;
   if(document.body.classList.contains('preview-mode'))original.insertBefore(release,el('export'));
   else tabs.append(release);
  }

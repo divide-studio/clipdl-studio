@@ -21,33 +21,28 @@ from clip_downloader.analysis_ui import AnalysisPanel
 from clip_downloader.app_version import window_title
 from clip_downloader.download import DownloadRequest, deno_path, parse_time
 from clip_downloader.jobs import DownloadQueue
-from clip_downloader.library import DownloadLibrary
-from clip_downloader.operation_history import OperationHistory
-from clip_downloader.research import ResearchTab
-from clip_downloader.search import VideoSearch
-from clip_downloader.stream_calendar import CalendarTab
+from clip_downloader.library import DownloadLibrary, confirm_recycle_video
 from clip_downloader.theme import apply_theme
 from clip_downloader.workspace import Home, Workspace
-from clip_downloader.youtube_tab import YouTubeTab
 
 DEFAULT_FONT_SIZE = 11
 FONT_SIZES = tuple(range(9, 15))
 
 
-def settings_file():
-    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ClipDownloader/settings.json"
+def settings_file(lite=False):
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / ("ClipDLStudioLite" if lite else "ClipDownloader") / "settings.json"
 
 
-def load_settings():
+def load_settings(lite=False):
     try:
-        data = json.loads(settings_file().read_text(encoding="utf-8"))
+        data = json.loads(settings_file(lite).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def queue_database():
-    path = settings_file().with_name("download-queue.db")
+def queue_database(lite=False):
+    path = settings_file(lite).with_name("download-queue.db")
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, request TEXT NOT NULL)")
@@ -98,13 +93,15 @@ def configure_ui_fonts(root, size):
 
 
 class Application:
-    def __init__(self, root):
+    def __init__(self, root, *, lite=False, english=False):
         import tkinter as tk
         from tkinter import ttk
         self.root = root
         self.closing = False
-        saved = load_settings()
-        from clip_downloader.codex_settings import EFFORTS, review_options
+        self.lite = lite
+        saved = load_settings(lite)
+        brand = 'ClipDL Studio Lite' if lite else 'ClipDL Studio'
+        from clip_downloader.codex_settings import review_options
         try:
             self.codex_review = review_options(**saved.get('codex_review', {}))
         except (TypeError, ValueError):
@@ -129,7 +126,7 @@ class Application:
         self.start_time = tk.StringVar(value="00:00:00")
         self.end_time = tk.StringVar(value="00:00:30")
         self.status = tk.StringVar(value="URLを1行に1件入力してください。")
-        root.title(window_title())
+        root.title(window_title().replace("ClipDL Studio", brand))
         self.workspace = Workspace(root)
         scale = self.workspace.scale
         width = min(round(1420 * scale), root.winfo_screenwidth() - round(54 * scale))
@@ -142,7 +139,7 @@ class Application:
         self.notebook.add(frame, text="ダウンロード・範囲書き出し")
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(7, weight=1)
-        ttk.Label(frame, text="ClipDL Studio", font=("Segoe UI", 20)).grid(
+        ttk.Label(frame, text=brand, font=("Segoe UI", 20)).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
         ttk.Label(frame, text="動画URL\n1行に1件").grid(row=1, column=0, sticky="nw", padx=(0, 12))
         self.url_text = tk.Text(frame, height=4, wrap="none", undo=True)
@@ -163,7 +160,8 @@ class Application:
         ttk.Checkbutton(options, text="取得済みをスキップ", variable=self.skip_existing).pack(
             side="left", padx=18)
         times = ttk.Frame(frame)
-        times.grid(row=4, column=0, columnspan=3, sticky="ew")
+        if not lite:
+            times.grid(row=4, column=0, columnspan=3, sticky="ew")
         ttk.Checkbutton(times, text="指定区間のみ", variable=self.partial,
                         command=self.update_range).pack(side="left", padx=(0, 12))
         ttk.Label(times, text="開始").pack(side="left")
@@ -173,11 +171,11 @@ class Application:
         self.end_entry = ttk.Entry(times, textvariable=self.end_time, width=12)
         self.end_entry.pack(side="left", padx=8)
         ttk.Label(times, text="時:分:秒（小数可）").pack(side="left")
-        ttk.Label(frame, text="保存先内の完了情報と実ファイルで確認します。区間の境界は少しずれる場合があります。",
+        ttk.Label(frame, text="全編を取得します。保存後は「MP4・範囲クリップ」から編集できます。" if lite else "保存先内の完了情報と実ファイルで確認します。区間の境界は少しずれる場合があります。",
                   wraplength=860).grid(row=5, column=0, columnspan=3, sticky="w", pady=8)
         actions = ttk.Frame(frame)
         actions.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
-        self.start_button = ttk.Button(actions, text="キューに追加・開始", style="Primary.TButton", command=self.start)
+        self.start_button = ttk.Button(actions, text="全編をダウンロード" if lite else "キューに追加・開始", style="Primary.TButton", command=self.start)
         self.start_button.pack(side="left")
         ttk.Button(actions, text="選択をキャンセル", command=self.cancel_selected).pack(
             side="left", padx=8)
@@ -199,7 +197,6 @@ class Application:
             self.table.heading(key, text=title)
             self.table.column(key, width=width, minwidth=80)
         self.queue_menu = tk.Menu(self.table, tearoff=False)
-        self.queue_menu.add_command(label="選択したキューを削除", command=self.remove_queue_selection)
         self.table.bind("<Button-3>", self.popup_queue_menu)
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
@@ -209,20 +206,26 @@ class Application:
         self.log.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         ttk.Label(frame, textvariable=self.status, wraplength=860).grid(
             row=9, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        self.search = VideoSearch(self.notebook, self.add_search_urls, self.queue_search_urls)
-        self.notebook.insert(0, self.search.frame)
-        self.research = ResearchTab(self.notebook, self.add_search_urls, self.queue_search_urls)
-        self.notebook.insert(1, self.research.frame)
-        self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
-                                  self.save_settings, self.add_search_urls, self.queue_search_urls)
-        self.calendar = CalendarTab(self.notebook, settings_file().with_name("calendar.json"),
-                                    self.youtube.client_file.get, self.add_search_urls, self.queue_calendar_urls)
+        if not lite:
+            from clip_downloader.research import ResearchTab
+            from clip_downloader.search import VideoSearch
+            from clip_downloader.stream_calendar import CalendarTab
+            from clip_downloader.youtube_tab import YouTubeTab
+            self.search = VideoSearch(self.notebook, self.add_search_urls, self.queue_search_urls)
+            self.notebook.insert(0, self.search.frame)
+            self.research = ResearchTab(self.notebook, self.add_search_urls, self.queue_search_urls)
+            self.notebook.insert(1, self.research.frame)
+            self.youtube = YouTubeTab(self.notebook, saved.get("youtube_oauth_file", ""),
+                                      self.save_settings, self.add_search_urls, self.queue_search_urls)
+            self.calendar = CalendarTab(self.notebook, settings_file().with_name("calendar.json"),
+                                        self.youtube.client_file.get, self.add_search_urls, self.queue_calendar_urls)
         self.library = DownloadLibrary(self.notebook, self.directory, self.submit_clip,
-                                       lambda record: self.analysis.open(record), cancel_clip=self.downloads.cancel)
-        self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings)
+                                       lambda record: self.analysis.open(record), cancel_clip=self.downloads.cancel,
+                                       lite=lite, english=english)
+        self.analysis = AnalysisPanel(self.notebook, saved.get("analysis", {}), self.save_settings, lite=lite)
         self.analysis_history = AnalysisHistory(self.notebook, self.directory, saved.get("studio_wsl_path", STUDIO), self.save_settings,
                                                 open_clip_studio=self.library.open_clip_studio,
-                                                export_clip=self.library.export_analysis)
+                                                export_clip=self.library.export_analysis, lite=lite)
         self.analysis_history.find_candidates = self.analysis.open_candidates
         self.analysis_history.can_delete = lambda: (
             not self.analysis.queue.busy and not self.analysis.queue.active
@@ -230,6 +233,32 @@ class Application:
             and not self.library.players)
         self.analysis_history.on_deleted = self.analysis.remove_deleted_result
         self.analysis.bind_result_menu(self.analysis_history.completed_menu)
+        self.manual = None
+        self.analysis_history.review_options = lambda: dict(self.codex_review)
+        if lite:
+            self.analysis.on_completed = self.analysis_history.include_result
+            self.workspace.navigation([
+                ("素材", [("全編DL・出力", frame), ("MP4・範囲クリップ", self.library.frame)]),
+                ("字幕", [("日本語文字起こし", self.analysis.frame),
+                        ("AI補正・TL編集", self.analysis_history.frame)])], brand=brand)
+            ttk.Button(actions, text="MP4を開く", command=self.library.choose_mp4).pack(side="right", padx=8)
+        else:
+            self.setup_full_workspace(frame)
+        self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
+        self.update_range()
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<Control-w>", self.close_from_keyboard)
+        root.after(150, self.poll)
+        self.notebook.select(frame if lite else self.home.frame)
+        self.restore_downloads()
+
+    def setup_full_workspace(self, frame):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from clip_downloader.codex_settings import EFFORTS
+        from clip_downloader.operation_history import OperationHistory
+
         settings = ttk.Notebook(self.notebook)
         appearance = ttk.Frame(settings, padding=18)
         people = ttk.Frame(settings, padding=18)
@@ -262,7 +291,6 @@ class Application:
         ttk.Button(codex_box, text="保存", command=self.save_codex_options).grid(row=0, column=2, rowspan=2)
         self.codex_status = tk.StringVar()
         ttk.Label(codex_box, textvariable=self.codex_status).grid(row=2, column=0, columnspan=3, sticky="w")
-        self.manual = None
         from clip_downloader.outro import intro_music_path, music_path
         for row, (label, path) in enumerate([("イントロBGM", intro_music_path()), ("アウトロ音源", music_path())], 6):
             status = tk.StringVar(value="登録済み" if path.is_file() else "未登録")
@@ -271,7 +299,6 @@ class Application:
             ttk.Label(appearance, textvariable=status).grid(row=row, column=1, columnspan=2, sticky="w")
         ttk.Button(appearance, text="note操作マニュアル", command=self.open_manual).grid(
             row=5, column=0, columnspan=3, sticky="w", pady=8)
-        self.analysis_history.review_options = lambda: dict(self.codex_review)
         self.operation_history = OperationHistory(self.notebook,
             settings_file().with_name("operation-history.db"), self.reopen_operation)
         self.library.on_open_player = self.record_player_operation
@@ -287,13 +314,6 @@ class Application:
                     ("文字起こし・解析", self.analysis.frame), ("解析履歴", self.analysis_history.frame)]),
             ("管理", [("操作履歴", self.operation_history.frame), ("YouTube連携", self.youtube.frame),
                     ("設定", settings)])])
-        self.notebook.bind("<<NotebookTabChanged>>", self.tab_changed)
-        self.update_range()
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        root.bind("<Control-w>", self.close_from_keyboard)
-        root.after(150, self.poll)
-        self.notebook.select(self.home.frame)
-        self.restore_downloads()
 
     def select_music(self, target, status):
         import shutil
@@ -350,10 +370,10 @@ class Application:
         return True
 
     def restore_downloads(self):
-        if not settings_file().with_name("download-queue.db").is_file():
+        if not settings_file(self.lite).with_name("download-queue.db").is_file():
             return
         try:
-            with closing(queue_database()) as db:
+            with closing(queue_database(self.lite)) as db:
                 for (payload,) in db.execute("SELECT request FROM downloads ORDER BY rowid"):
                     try:
                         request = DownloadRequest(**json.loads(payload))
@@ -387,7 +407,7 @@ class Application:
 
     def forget_download(self, job):
         try:
-            with closing(queue_database()) as db, db:
+            with closing(queue_database(self.lite)) as db, db:
                 db.execute("DELETE FROM downloads WHERE id = ?", (job.request.resume_id,))
             return True
         except (OSError, sqlite3.Error) as error:
@@ -411,11 +431,44 @@ class Application:
             self.table.selection_set(row)
         self.table.focus(row)
         self.table.focus_set()
+        self.queue_menu.delete(0, "end")
+        job = next((item for item in self.downloads.jobs if item.id == row), None)
+        if (self.lite and len(self.table.selection()) == 1 and job is not None
+                and isinstance(job.request, DownloadRequest) and job.state in ("done", "skipped")
+                and (job.terminal or {}).get("result", {}).get("output")):
+            for label, action in (("範囲クリップ", "clip"), ("日本語文字起こし", "transcribe"),
+                                  ("削除（ごみ箱へ）…", "delete")):
+                self.queue_menu.add_command(label=label, command=lambda key=action: self.download_action(job, key))
+        else:
+            self.queue_menu.add_command(label="選択したキューを削除", command=self.remove_queue_selection)
         try:
             self.queue_menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.queue_menu.grab_release()
         return "break"
+
+    def download_action(self, job, action):
+        from tkinter import messagebox
+        if self.closing or job not in self.downloads.jobs:
+            return
+        record = job.terminal["result"]
+        path = Path(record["output"])
+        if not path.is_file() or path.suffix.lower() != ".mp4":
+            messagebox.showerror("動画を開けません", f"ダウンロード済みのMP4が見つかりません。\n{path}",
+                                 parent=self.root)
+            return
+        if action == "clip":
+            self.library.open_player(path, record, studio=False)
+        elif action == "transcribe":
+            self.analysis.open(record)
+        elif action == "delete" and confirm_recycle_video(path, self.root):
+            self.library.invalidate()
+            for item in list(self.downloads.jobs):
+                output = (item.terminal or {}).get("result", {}).get("output")
+                if item.state in ("done", "skipped") and output and Path(output) == path:
+                    self.table.delete(item.id)
+                    self.downloads.jobs.remove(item)
+            self.append_log(f"動画をごみ箱へ移しました。{path.name}")
 
     def remove_queue_selection(self):
         if self.closing:
@@ -481,7 +534,12 @@ class Application:
     def submit_clip(self, request):
         if self.closing:
             raise ValueError("終了処理中です。")
+        followup = None
+        if self.lite and request.after_export != "none":
+            review = dict(self.codex_review) if request.after_export == "review" else None
+            followup = (self.analysis.read_configuration(), review)
         job = self.downloads.add(request)
+        job.followup = followup
         self.table.insert("", "end", iid=job.id)
         self.refresh_row(job)
         self.downloads.launch_pending()
@@ -517,13 +575,14 @@ class Application:
 
     def tab_changed(self, _event=None):
         self.workspace.activate()
-        if self.notebook.select() == str(self.home.frame):
-            self.home.refresh(latest=True)
-        else:
-            selected_tab = self.notebook.select()
-            if selected_tab and selected_tab != str(self.operation_history.frame):
-                screen = self.notebook.tab(selected_tab, "text")
-                self.operation_history.record({"screen": screen})
+        if not self.lite:
+            if self.notebook.select() == str(self.home.frame):
+                self.home.refresh(latest=True)
+            else:
+                selected_tab = self.notebook.select()
+                if selected_tab and selected_tab != str(self.operation_history.frame):
+                    screen = self.notebook.tab(selected_tab, "text")
+                    self.operation_history.record({"screen": screen})
         if self.analysis_history.visible:
             self.analysis_history.reload()
         if self.library.visible:
@@ -564,7 +623,7 @@ class Application:
 
     def save_settings(self):
         try:
-            target = settings_file()
+            target = settings_file(self.lite)
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_suffix(f".{os.getpid()}.tmp")
             temporary.write_text(json.dumps({"directory": self.directory.get(),
@@ -574,7 +633,7 @@ class Application:
                                              "usage_notice_version": self.usage_notice_version,
                                              "analysis": self.analysis.saved,
                                              "codex_review": self.codex_review,
-                                             "youtube_oauth_file": self.youtube.client_file.get(),
+                                             "youtube_oauth_file": self.youtube.client_file.get() if not self.lite else "",
                                              "studio_wsl_path": self.analysis_history.studio_location.get().strip()}, ensure_ascii=False),
                                  encoding="utf-8")
             temporary.replace(target)
@@ -633,7 +692,7 @@ class Application:
             messagebox.showerror("入力を確認してください", str(error))
             return False
         try:
-            with closing(queue_database()) as db, db:
+            with closing(queue_database(self.lite)) as db, db:
                 db.executemany("INSERT INTO downloads VALUES (?, ?)",
                                [(r.resume_id, json.dumps(asdict(r))) for r in requests])
         except (OSError, sqlite3.Error) as error:
@@ -682,6 +741,13 @@ class Application:
                     self.forget_download(job)
                 self.library.invalidate()
             result = (job.terminal or {}).get("result", {})
+            if job.state == "done" and job.followup and not self.closing:
+                try:
+                    analysis = self.analysis.submit_export(result, *job.followup)
+                    job.progress = f"MP4完了 → 日本語文字起こし #{analysis.id}"
+                except (OSError, ValueError) as error:
+                    job.progress = f"MP4保存済み・文字起こし受付失敗 {error}"
+                job.followup = None
             self.append_log(f"[{job.id}] {job.progress}: {result.get('output', '')}")
         self.refresh_row(job)
 
@@ -695,16 +761,18 @@ class Application:
         self.downloads.cancel_all()
 
     def poll(self):
-        self.home.poll()
-        if self.notebook.select() == str(self.home.frame):
-            active = [job for group in (self.downloads, self.analysis.queue)
-                      for job in group.jobs if job.state in ("pending", "running")]
-            self.home.activity.set(f"処理中・待機中 {len(active)} 件　{active[0].progress[:32]}" if active else "")
+        if not self.lite:
+            self.home.poll()
+            if self.notebook.select() == str(self.home.frame):
+                active = [job for group in (self.downloads, self.analysis.queue)
+                          for job in group.jobs if job.state in ("pending", "running")]
+                self.home.activity.set(f"処理中・待機中 {len(active)} 件　{active[0].progress[:32]}" if active else "")
         self.analysis_history.poll()
         self.analysis.poll()
-        self.search.poll()
-        self.research.poll()
-        self.youtube.poll()
+        if not self.lite:
+            self.search.poll()
+            self.research.poll()
+            self.youtube.poll()
         self.library.poll()
         self.downloads.poll(self.handle_event)
         self.finish_queue_removals()
@@ -741,7 +809,7 @@ class Application:
             self.root.destroy()
 
 
-def main():
+def main(*, lite=False):
     mp.freeze_support()
     parser = argparse.ArgumentParser(description="ClipDL Studio")
     parser.add_argument("--check", action="store_true")
@@ -752,17 +820,20 @@ def main():
     parser.add_argument("--smoke-player", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-download", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-directory", help=argparse.SUPPRESS)
+    parser.add_argument('--english', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if lite and args.smoke_search:
+        parser.error('Lite版では検索を利用できません。')
     if args.smoke_player:
         from clip_downloader.player import smoke_player
-        sys.exit(0 if smoke_player(args.smoke_player) else 1)
+        sys.exit(0 if smoke_player(args.smoke_player, lite=lite, english=args.english) else 1)
     if args.check:
         print(json.dumps(check_environment(), ensure_ascii=False, indent=2))
         return
     configure_windows_dpi()
     import tkinter as tk
     root = tk.Tk()
-    app = Application(root)
+    app = Application(root, lite=lite, english=args.english)
     from clip_downloader.usage_notice import NOTICE_VERSION
     if (not any((args.smoke, args.smoke_download, args.smoke_search, args.smoke_analysis))
             and app.usage_notice_version != NOTICE_VERSION):

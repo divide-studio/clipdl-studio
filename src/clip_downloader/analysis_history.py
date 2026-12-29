@@ -227,7 +227,8 @@ def display_values(row):
 
 
 class AnalysisHistory:
-    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None, export_clip=None, find_candidates=None):
+    def __init__(self, notebook, directory, studio=STUDIO, save_settings=None, open_clip_studio=None, export_clip=None, find_candidates=None, *, lite=False):
+        self.lite = lite
         self.notebook, self.directory = notebook, directory
         self.open_clip_studio = open_clip_studio
         self.export_clip = export_clip
@@ -260,7 +261,8 @@ class AnalysisHistory:
         if open_clip_studio:
             ttk.Button(actions, text='字幕を編集', style='Primary.TButton', command=self.edit_selected).pack(side='left')
         self.open_button = ttk.Button(actions, text='外部Studio (WSL)', command=self.open_selected)
-        self.open_button.pack(side='left')
+        if not lite:
+            self.open_button.pack(side='left')
         self.reviewing = False
         self.review_options = dict
         self.review_report = None
@@ -289,6 +291,9 @@ class AnalysisHistory:
         horizontal.pack(side='bottom', fill='x')
         vertical.pack(side='right', fill='y')
         self.table.pack(fill='both', expand=True)
+        if lite:
+            self.table.configure(displaycolumns=('title', 'review', 'range', 'count', 'date'))
+            self.table.bind('<Double-1>', lambda _: self.edit_selected())
         self.table.bind('<ButtonRelease-1>', self.click)
         self.table.bind('<Return>', lambda _: self.open_selected())
         self.table.bind('<<TreeviewSelect>>', lambda _: self.sync_review_report())
@@ -296,7 +301,8 @@ class AnalysisHistory:
         self.table.bind('<Button-3>', self.context_menu)
         ttk.Label(self.frame, textvariable=self.status, wraplength=860).grid(row=3, column=0, sticky='w', pady=8)
         connection = ttk.Frame(self.frame)
-        connection.grid(row=4, column=0, sticky='ew')
+        if not lite:
+            connection.grid(row=4, column=0, sticky='ew')
         ttk.Label(connection, text='WSLのStudioパス').pack(side='left')
         ttk.Entry(connection, textvariable=self.studio_location, width=64).pack(side='left', padx=8, fill='x', expand=True)
         if save_settings:
@@ -333,8 +339,11 @@ class AnalysisHistory:
     def choose(self):
         path = filedialog.askopenfilename(parent=self.frame, filetypes=[('解析・Studioデータ', '*.json')])
         if path:
-            self.extra_paths.add(path)
-            self.reload()
+            self.include_result(path)
+
+    def include_result(self, path):
+        self.extra_paths.add(str(path))
+        self.reload()
 
     def click(self, event):
         if self.table.identify_region(event.x, event.y) == 'cell' and self.table.column(self.table.identify_column(event.x), 'id') == 'open':
@@ -386,6 +395,8 @@ class AnalysisHistory:
             ('字幕から候補を探す・区間を再解析', lambda: self.find_candidates(row), self.find_candidates is not None),
             ('解析結果を削除', lambda: self.delete_selected(row, status), not busy),
         ):
+            if self.lite and label in ('外部Studio (WSL)', '字幕から候補を探す・区間を再解析'):
+                continue
             self.menu.add_command(label=label, command=command, state='normal' if enabled else 'disabled')
         try:
             self.menu.tk_popup(event.x_root, event.y_root)
@@ -443,6 +454,8 @@ class AnalysisHistory:
             self.status.set('編集する解析結果を選択してください。')
 
     def open_selected(self, row=None, status=None):
+        if self.lite:
+            return self.edit_selected()
         row = row or self.selected()
         if not row or self.opening or self.reviewing:
             return
@@ -542,7 +555,7 @@ class AnalysisHistory:
                         self.table.selection_set(iid)
                 self.sync_review_report()
                 if not self.reviewing:
-                    self.status.set(error or f'{len(rows)}件（読めない結果 {skipped}件）— 行を選択して字幕編集または外部Studioを開けます。')
+                    self.status.set(error or f'{len(rows)}件（読めない結果 {skipped}件）— 行を選択して字幕編集を開けます。')
             else:
                 _, url, error = event
                 self.opening = False

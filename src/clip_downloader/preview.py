@@ -11,16 +11,16 @@ import subprocess
 import tempfile
 import threading
 from contextlib import closing
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from clip_downloader import codex_checks_ui, release_ui, scouting, studio_design, timeline
+from clip_downloader import codex_checks_ui, scouting, studio_design, timeline
 from clip_downloader.caption_editor import CONTROLS, SCRIPT
 from clip_downloader.captions import caption_sources, caption_track, import_rows, speaker_catalog
 from clip_downloader.characters import profile_aliases
 from clip_downloader.local_clip import LocalClipRequest
 from clip_downloader.outro import intro_music_path, music_path
-from clip_downloader.release import ReleaseManager
 from clip_downloader.speaker_colors import COLORS
 from clip_downloader.thumbnail_references import capture_reference, reference_folder, reference_path
 from clip_downloader.waveform import PEAKS_PER_SECOND, WINDOW_SECONDS, waveform
@@ -110,7 +110,7 @@ function saveDraft(){
   const xhr=new XMLHttpRequest();
   xhr.open('POST','draft',false);
   xhr.setRequestHeader('Content-Type','application/json');
-  xhr.send(JSON.stringify({revision,ranges,selected,studioLayout:window.studioLayout,...(typeof codexReviewed!=='undefined'?{codexReviewed}:{}),...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?{topicTitle:track.intro.title}:initial.topicTitle!==undefined?{topicTitle:initial.topicTitle}:{}),...(initial.clipTopicsLoaded?{clipTopicsLoaded:true}:{}),...(typeof reviewState==='function'?reviewState():{}),...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
+  xhr.send(JSON.stringify({revision,ranges,selected,studioLayout:window.studioLayout,...(typeof codexReviewed!=='undefined'?{codexReviewed}:{}),...(topicTitle?{topicTitle:topicTitle.value}:track?.intro?{topicTitle:track.intro.title}:initial.topicTitle!==undefined?{topicTitle:initial.topicTitle}:{}),...(initial.clipTopicsLoaded?{clipTopicsLoaded:true}:{}),...window.rangeOutputState?.(),...(typeof reviewState==='function'?reviewState():{}),...(topicName?{topicTitles:titles,topicInput:topicName.value}:{}),start:s.value,end:e.value,zoom:zoom.value,captions:track??undefined}));
   if(xhr.status!==200)throw Error(xhr.responseText?JSON.parse(xhr.responseText).error:'アプリとの接続を確認してください。');
   revision=JSON.parse(xhr.responseText).revision;
   if(document.getElementById('saveState'))el('saveState').textContent='✓ 保存済み';
@@ -150,6 +150,7 @@ function renderRanges(save=true){
  document.getElementById('summary').textContent=ranges.length?`${ranges.length}区間 / 合計 ${fmt(ranges.reduce((t,[a,b])=>t+b-a,0))}：上から順に結合します。未登録の入力値は出力に含みません。`:'登録区間なし：開始・終了の1区間を出力します。';
  if(save)saveDraft();
  go.textContent=ranges.length?'登録区間を結合して切り出し':'切り出し開始';
+ window.refreshClipRanges?.();
 }
 function selectRange(i,nearEnd=false){
  const [a,b]=ranges[i];selected=i;
@@ -206,7 +207,7 @@ __CAPTION_SCRIPT__
 </script></html>'''
 
 
-def editor_page(studio):
+def editor_page(studio, *, lite=False, english=False):
     screen = 'ClipDL Studio' if studio else '下見・範囲クリップ'
     page = PAGE.replace('__SCREEN__', screen).replace('__RANGE_LABEL__', 'トピック・区間編集' if studio else '切り出す区間')
     if not studio:
@@ -247,19 +248,41 @@ header button{padding:4px 8px}
     if not studio:
         page = page.replace('<section class="editing">', '<section class="editing"><label>トピックタイトル <input id="topicTitle" maxlength="100" placeholder="この区間構成全体のタイトル・自動保存" style="width:32em;max-width:100%"></label><button id="applySavedTitles">結合済み動画にタイトルを適用</button><input id="topicName" type="hidden" data-live-title="true" maxlength="100">', 1)
         page = page.replace('<div class="video-tools">', scouting.HTML+'<div class="video-tools">')
-        page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
         scripts = 'const track=null;' + scouting.SCRIPT
+        if lite:
+            from clip_downloader import range_editor
+            page = page.replace('<p id="status"', range_editor.HTML + '<p id="status"')
+            scripts += range_editor.SCRIPT
+        else:
+            page = page.replace('class="workspace"', 'class="workspace" style="display:block;max-width:1050px;margin:auto"')
     else:
-        page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
-        page = page.replace('<p id="status"', studio_design.STYLE+release_ui.HTML+timeline.HTML+'<p id="status"')
-        scripts = SCRIPT + codex_checks_ui.SCRIPT + release_ui.SCRIPT + studio_design.SCRIPT + timeline.SCRIPT
+        release_markup = release_script = ''
+        if not lite:
+            from clip_downloader import release_ui
+            release_markup, release_script = release_ui.HTML, release_ui.SCRIPT
+            page = page.replace('<button id="export">', '<button id="releaseOpen">公開準備</button><button id="export">')
+        page = page.replace('<p id="status"', studio_design.STYLE+release_markup+timeline.HTML+'<p id="status"')
+        scripts = SCRIPT + codex_checks_ui.SCRIPT + release_script + studio_design.SCRIPT + timeline.SCRIPT
+    if lite:
+        page = page.replace('ClipDL Studio', 'ClipDL Studio Lite')
+        page = page.replace('イントロから再生', '選択区間を再生').replace('選択TL・イントロを英語化', '選択TLを英語化')
+        hidden = ['#introTab', '#introSettings', 'label:has(#includeOutro)', '#thumbnailReference',
+                  'label:has(#markThumbnail)', 'label:has(#thumbnailOnly)']
+        if not english:
+            hidden.extend(['#translateEnglish', '#translateIntro', '#introEnglish',
+                           'label:has(>textarea#en)', 'label:has(>textarea[id$="En"])', '#inline-en'])
+            page = page.replace('<option value="both">日本語＋英語</option>', '').replace(
+                '<option value="en">英語</option>', '')
+        page = page.replace('</style>', ','.join(hidden)+'{display:none!important}</style>', 1)
     return page.replace('__CAPTION_SCRIPT__', scripts)
 
 
 class PreviewServer:
-    def __init__(self, draft_db=None):
+    def __init__(self, draft_db=None, *, lite=False, english=False):
+        self.lite = lite
+        self.english = not lite or english
         self.draft_db = draft_db or (Path(os.environ.get('LOCALAPPDATA', Path.home()))
-                                     / 'ClipDownloader' / 'clip-drafts.db')
+                                     / ('ClipDLStudioLite' if lite else 'ClipDownloader') / 'clip-drafts.db')
         self.sources = {}
         self.releases = {}
         self.release_lock = threading.Lock()
@@ -280,8 +303,12 @@ class PreviewServer:
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.end_headers()
+                    self.wfile.write(body)
+                except ConnectionError:
+                    # WebView2 may close immediately after posting its final playback position.
+                    self.close_connection = True
 
             def source(self):
                 if self.headers.get('Host') != f'127.0.0.1:{owner.server.server_port}':
@@ -291,10 +318,29 @@ class PreviewServer:
 
             def do_GET(self):
                 record, action = self.source()
-                if record is None:
+                if record is None or (owner.lite and action.startswith('release-')):
                     self.send_error(404)
                     return
-                if record['studio'] and re.fullmatch(r'waveform/[0-9]{1,6}', action):
+                if owner.lite and not record['studio'] and re.fullmatch(r'candidate/[0-9]{1,12}', action):
+                    from clip_downloader.thumbnail_references import candidate_frame
+                    try:
+                        frame = candidate_frame(record['path'], int(action.split('/')[1]))
+                    except (OSError, subprocess.SubprocessError):
+                        frame = None
+                    if not frame:
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'image/jpeg')
+                    self.send_header('Cache-Control', 'private, max-age=3600')
+                    self.send_header('Content-Length', str(len(frame)))
+                    try:
+                        self.end_headers()
+                        self.wfile.write(frame)
+                    except ConnectionError:
+                        self.close_connection = True
+                    return
+                if (record['studio'] or owner.lite) and re.fullmatch(r'waveform/[0-9]{1,6}', action):
                     try:
                         peaks = waveform(record['path'], int(action.split('/')[1]))
                     except (OSError, subprocess.SubprocessError):
@@ -352,16 +398,20 @@ class PreviewServer:
                             draft['codexReview'] = review_checks(record['caption_path'])
                             draft['speakerColors'] = COLORS
                             draft['characters'] = profile_aliases()
-                            draft['outroAvailable'] = music_path().is_file()
+                            draft['outroAvailable'] = not owner.lite and music_path().is_file()
+                            draft['japaneseOnly'] = not owner.english
                             draft['introAvailable'] = intro_music_path().is_file()
-                            draft['waveform'] = {'seconds': WINDOW_SECONDS, 'rate': PEAKS_PER_SECOND}
                             draft['presets'] = owner.caption_presets()
+                        if record['studio'] or owner.lite:
+                            draft['waveform'] = {'seconds': WINDOW_SECONDS, 'rate': PEAKS_PER_SECOND}
                         if record['initial_track'] is not None:
                             draft.setdefault('captions', record['initial_track'])
                     except (OSError, sqlite3.Error) as error:
                         self.send_error(500, explain=html.escape(str(error)))
                         return
-                    template = editor_page(record['studio'])
+                    if not owner.english and (draft.get('captions') or {}).get('mode') in ('both', 'en'):
+                        draft['captions'] = dict(draft['captions'], mode='ja')
+                    template = editor_page(record['studio'], lite=owner.lite, english=owner.english)
                     values = {'__TITLE__': html.escape(record['title']),
                               '__DRAFT__': html.escape(json.dumps(draft, ensure_ascii=False))}
                     body = re.sub(r'__TITLE__|__DRAFT__', lambda m: values[m[0]], template).encode()
@@ -449,6 +499,9 @@ class PreviewServer:
 
             def do_POST(self):
                 record, action = self.source()
+                if (owner.lite and action.startswith('release-')) or (action == 'english' and not owner.english):
+                    self.send_error(403)
+                    return
                 origin = self.headers.get('Origin')
                 if record is None or action not in ('clip', 'draft', 'preview', 'preset', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
                     self.send_error(403)
@@ -541,7 +594,7 @@ class PreviewServer:
                         else:
                             self.reply(200, {'revision': revision})
                         return
-                    if owner.release(record).status()['busy']:
+                    if not owner.lite and owner.release(record).status()['busy']:
                         raise ValueError('公開準備の完了または停止を待ってください。')
                     pairs = data.get('ranges', [[data.get('start'), data.get('end')]])
                     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 100:
@@ -553,24 +606,40 @@ class PreviewServer:
                     topic_title = data.get('topicTitle', '')
                     if not isinstance(topic_title, str) or len(topic_title) > 4000:
                         raise ValueError('トピックタイトルは4000文字以内で入力してください。')
+                    after = data.get('afterExport', 'none')
+                    split = data.get('split', False)
+                    if not isinstance(split, bool) or ((split or after != 'none') and
+                            (not owner.lite or record['studio'] or action != 'clip')):
+                        raise ValueError('Lite版の範囲クリップで指定してください。')
                     request = LocalClipRequest(record['path'], directory, *ranges[0],
                                                topic_title.strip() or record['title'], record['source_url'], ranges, data.get('captions'),
-                                               tuple(data.get('rangeTitles', ())))
+                                               tuple(data.get('rangeTitles', ())), after_export=after)
                     request.validate()
+                    requests = [request]
+                    if split:
+                        names = request.range_titles or ('',) * len(ranges)
+                        requests = [replace(request, start=a, end=b, ranges=((a, b),),
+                                            title=name.strip() or f'{request.title} {i:02}',
+                                            range_titles=(name,))
+                                    for i, ((a, b), name) in enumerate(zip(ranges, names, strict=True), 1)]
                 except (ValueError, TypeError, KeyError, AttributeError, OSError, sqlite3.Error) as error:
                     self.reply(400, {'error': str(error)})
                     return
-                key = secrets.token_urlsafe(18)
-                record.setdefault('job_ids', set()).add(key)
-                owner.results[key] = {'done': False}
-                owner.pending.put((key, request, record if action == 'preview' else None))
-                self.reply(202, {'id': key})
+                ids = []
+                for item in requests:
+                    key = secrets.token_urlsafe(18)
+                    ids.append(key)
+                    record.setdefault('job_ids', set()).add(key)
+                    owner.results[key] = {'done': False}
+                    owner.pending.put((key, item, record if action == 'preview' else None))
+                self.reply(202, {'id': ids[0], 'ids': ids} if split else {'id': ids[0]})
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.origin = f'http://127.0.0.1:{self.server.server_port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def release(self, record):
+        from clip_downloader.release import ReleaseManager
         with self.release_lock:
             key = record['draft_key']
             if key not in self.releases:
@@ -649,6 +718,11 @@ class PreviewServer:
                     or any(not isinstance(t, str) or len(t) > 100 for t in [*titles, name])):
                 raise ValueError('トピック名を確認してください。')
             fields.update(topicTitles=titles, topicInput=name)
+        if 'included' in data:
+            flags = data['included']
+            if not isinstance(flags, list) or len(flags) != len(ranges) or not all(isinstance(x, bool) for x in flags):
+                raise ValueError('出力する区間を確認してください。')
+            fields['included'] = flags
         if 'reviewPosition' in data or 'reviewRate' in data:
             position, rate = data.get('reviewPosition'), data.get('reviewRate')
             if (type(position) not in (int, float) or not math.isfinite(position) or not 0 <= position <= 1e9
@@ -698,7 +772,7 @@ class PreviewServer:
                     if sources:
                         caption_path = sources[0][1]
                 if caption_path:
-                    initial_track = {'mode': 'both', 'position': 'bottom', 'size': 44,
+                    initial_track = {'mode': 'both' if self.english else 'ja', 'position': 'bottom', 'size': 44,
                                      'rows': import_rows(caption_path)}
         self.sources[key] = {'draft_key': draft_key, 'path': str(path), 'previews': {}, 'directory': directory,
                              'studio': bool(studio or subtitles), 'legacy_key': legacy_key,

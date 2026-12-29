@@ -27,12 +27,15 @@ class LocalClipRequest:
 
     captions: dict | None = None
     range_titles: tuple[str, ...] = ()
+    after_export: str = "none"
 
     @property
     def intervals(self):
         return self.ranges or ((self.start, self.end),)
 
     def validate(self):
+        if self.after_export not in ("none", "transcribe", "review"):
+            raise ValueError("書き出し後の処理を確認してください。")
         caption_track(self.captions)
         if self.range_titles and (len(self.range_titles) != len(self.intervals)
                                   or any(not isinstance(t, str) or len(t) > 100 for t in self.range_titles)):

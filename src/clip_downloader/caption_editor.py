@@ -12,6 +12,8 @@ CONTROLS = '''
 <label>位置 <select id="placement"><option value="bottom">下</option><option value="top">上</option></select></label>
 <label>文字サイズ <select id="captionSize"><option value="26">小</option><option value="34">標準</option><option value="44">大</option></select></label><label><input id="showIcons" type="checkbox">アイコンを表示</label><label title="オフにすると再生中のTLを編集対象として選択します"><input id="playbackPreviewOnly" type="checkbox">再生中TLは仮選択のみ</label><div class="cue-navigation"><button type="button" id="previousCue">前の字幕</button><button type="button" id="nextCue">次の字幕</button><button type="button" id="commentaryAtPlayhead">解説を追加</button></div></div>
 <div id="presetTools" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+ <label>動画上でドラッグ <select id="dragScope"><option value="row">字幕ごと</option><option value="speaker">話者ごと</option></select></label>
+ <button type="button" id="resetAnchor" title="選択中の字幕または話者のドラッグ位置を解除">選択位置を戻す</button>
  <label>字幕背景 <input id="panelColor" type="color" style="width:48px"></label>
  <input id="presetName" maxlength="40" placeholder="プリセット名" aria-label="プリセット名" style="width:10em">
  <button id="savePreset">デザインを保存</button>
@@ -102,7 +104,10 @@ body.preview-mode .transport,body.preview-mode .video-tools .toolbar{flex-wrap:w
 .cue-row.playback-current{outline:2px dashed #5188bd;outline-offset:-3px;background:#edf5fd}.cue-row[aria-pressed=true]{background:#dcece5;color:#252525}
 #monitor video[hidden]{display:none!important}
 #monitor{position:relative;background:black}#monitor:fullscreen{display:grid;align-items:center}
-#monitor:fullscreen video{max-height:100vh;height:100%}.caption-panel{position:absolute;pointer-events:none;background:rgba(6,10,17,.6)}
+#monitor:fullscreen video{max-height:100vh;height:100%}.caption-panel{position:absolute;pointer-events:auto;background:rgba(6,10,17,.6)}
+.caption-panel{touch-action:none;user-select:none;cursor:grab}
+.caption-panel:hover,.caption-panel.moving{outline:2px dashed #57e5cd}
+.caption-panel.moving{cursor:grabbing}
 .speaker-icon{border-radius:50%;position:absolute;pointer-events:none;object-fit:contain}
 #iconFile{width:auto;max-width:100%}#captions{margin:1em 0}#captions select,#captions textarea{font:inherit}
 #captions summary{cursor:pointer}#captions textarea{display:block;width:98%;min-height:3em}
@@ -351,6 +356,7 @@ const track=initial.captions || {mode:'off',position:'bottom',size:44,rows:[]};
 track.playbackPreviewOnly=track.playbackPreviewOnly!==false;
 track.hideHiddenTL=track.hideHiddenTL===true;
 el('hideHiddenTL').checked=track.hideHiddenTL;
+track.speakerAnchors=Object.assign(Object.create(null),track.speakerAnchors||{});
 track.speakerPositions=Object.assign(Object.create(null),track.speakerPositions||{});
 let cueIndex=track.rows.length?0:-1;
 track.intro=track.intro||{title:'',ids:[]};
@@ -599,6 +605,7 @@ function syncLiveCue(i,detached=false){
  const block=Math.max(Math.min(width*.065,720*.12),lines*track.size*1.2);
  cue.snapToLines=false;cue.line=(top?4:Math.max(4,96-(block+24)/720*100))+12/720*100;cue.lineAlign='start';
  cue.region=null;
+ cue._row=row;
  cue._top=top;
  cue._parts=languages.filter(lang=>(row[lang]||'').trim()).map(lang=>({
   lang,text:wrapCue(row[lang].trim(),row.speaker,lang)}));
@@ -654,6 +661,78 @@ function visibleCues(){
  return [...lanes.values()];
 }
 function cueTextHeight(cue){return (cue?._parts||[]).reduce((sum,part)=>sum+part.text.split('\n').length*track.size*(part.lang==='ja'&&track.mode==='both'?.75:1)*1.2,0)}
+// Coordinates are fractions of the space left after measuring the panel.
+let panelDrag=null;
+function anchorFor(row){
+ if(!row)return null;
+ if(panelDrag?.row===row && panelDrag.point)return panelDrag.point;
+ return row.anchor || track.speakerAnchors[row.speaker||''];
+}
+function changeAnchor(row,scope,point){
+ if(!row)return;
+ const speaker=scope==='speaker';
+ if(speaker&&!row.speaker){draft.textContent='話者が未設定です。「字幕ごと」を選んでください。';return}
+ const target=speaker?track.speakerAnchors:row,key=speaker?row.speaker:'anchor';
+ const previous=target[key],override=row.anchor;
+ if(point){
+  target[key]=point;
+  if(speaker)delete row.anchor;
+ }else delete target[key];
+ if(!saveDraft()){
+  if(previous)target[key]=previous;else delete target[key];
+  if(override)row.anchor=override;
+ }
+ placeIcon();
+}
+el('resetAnchor').onclick=()=>changeAnchor(track.rows[cueIndex],el('dragScope').value,null);
+function snapPanel(value,travel){
+ if(travel<=0)return .5;
+ for(const n of [0,.5,1])if(Math.abs(value-travel*n)<=Math.min(6,travel*.1))return n;
+ return Math.min(1,Math.max(0,value/travel));
+}
+function finishPanelDrag(commit){
+ const d=panelDrag;if(!d)return;
+ panelDrag=null;
+ d.panel.classList.remove('moving');
+ if(d.panel.hasPointerCapture(d.id))d.panel.releasePointerCapture(d.id);
+ if(commit&&d.point)changeAnchor(d.row,d.scope,d.point);
+ else placeIcon();
+}
+for(const panel of document.querySelectorAll('.caption-panel')){
+ panel.title='ドラッグで移動 · Escでキャンセル · ダブルクリックで戻す · 字幕設定で対象を変更';
+ panel.ondblclick=e=>{
+  e.preventDefault();e.stopPropagation();
+  if(!sequence)changeAnchor(panel._row,el('dragScope').value,null);
+ };
+ panel.onpointerdown=e=>{
+  if(panelDrag||e.button!==0||!e.isPrimary||sequence)return;
+  const row=panel._row;if(!row)return;
+  const scope=el('dragScope').value;
+  if(scope==='speaker'&&!row.speaker){draft.textContent='話者が未設定です。「字幕ごと」を選んでください。';return}
+  e.preventDefault();v.pause();
+  const rect=panel.getBoundingClientRect(),video=v.getBoundingClientRect();
+  const scale=Math.min(video.width/v.videoWidth,video.height/v.videoHeight);
+  const w=v.videoWidth*scale,h=v.videoHeight*scale;
+  panel.setPointerCapture(e.pointerId);
+  panelDrag={panel,row,scope,id:e.pointerId,x:e.clientX,y:e.clientY,
+   left:rect.left-video.left-(video.width-w)/2,top:rect.top-video.top-(video.height-h)/2,
+   dx:w-rect.width,dy:h-rect.height};
+  panel.classList.add('moving');
+ };
+ panel.onpointermove=e=>{
+  const d=panelDrag;if(!d||d.id!==e.pointerId||d.panel!==panel)return;
+  const x=e.clientX-d.x,y=e.clientY-d.y;
+  if(!d.point&&Math.hypot(x,y)<3)return;
+  d.point=[snapPanel(d.left+x,d.dx),snapPanel(d.top+y,d.dy)];
+  placeIcon();
+ };
+ panel.onpointerup=e=>{if(panelDrag?.id===e.pointerId)finishPanelDrag(true)};
+ panel.onpointercancel=panel.onlostpointercapture=e=>{if(panelDrag?.id===e.pointerId)finishPanelDrag(false)};
+}
+window.addEventListener('keydown',e=>{
+ if(panelDrag&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finishPanelDrag(false)}
+},true);
+window.addEventListener('blur',()=>finishPanelDrag(false));
 function placeIcon(){
  if(!v.videoWidth)return;
  const scale=Math.min(v.clientWidth/v.videoWidth,v.clientHeight/v.videoHeight);
@@ -665,8 +744,10 @@ function placeIcon(){
   const cues=visibleCues().filter(c=>c._top===top);
   panel.hidden=track.mode==='off'||!cues.length;
   const block=Math.max(0,...cues.map(c=>Math.max(c.id&&track.showIcons!==false&&track.icons?.[c.id]?size:0,cueTextHeight(c)*h/720)))+24*h/720;
-  panel.style.left=(v.offsetLeft+(v.clientWidth-w)/2+w*.148)+'px';
-  panel.style.top=(v.offsetTop+(v.clientHeight-h)/2+(top?(typeof sectionTopOffset==='function'?sectionTopOffset(h,w):h*.04):Math.max(h*.04,h*.96-block)))+'px';
+  panel._row=cues[0]?._row;
+  const anchor=anchorFor(panel._row);
+  panel.style.left=(v.offsetLeft+(v.clientWidth-w)/2+w*.296*(anchor?.[0]??.5))+'px';
+  panel.style.top=(v.offsetTop+(v.clientHeight-h)/2+(anchor?Math.max(0,h-block)*anchor[1]:top?(typeof sectionTopOffset==='function'?sectionTopOffset(h,w):h*.04):Math.max(h*.04,h*.96-block)))+'px';
   panel.style.width=w*.704+'px';panel.style.height=block+'px';panel.style.borderRadius=h*18.667/720+'px';
   panel.replaceChildren(...cues.map(c=>{
    const copy=document.createElement('div');
@@ -693,9 +774,9 @@ function placeIcon(){
  for(const img of document.querySelectorAll('.speaker-icon')){
   const top=img.dataset.edge==='top';
   const cue=visibleCues().findLast(c=>c.id&&c._top===top);
-  const block=Math.max(size,cueTextHeight(cue)*h/720);
-  img.style.left=(v.offsetLeft+(v.clientWidth-w)/2+w*.208-size)+'px';
-  img.style.top=(v.offsetTop+(v.clientHeight-h)/2+(top?(typeof sectionTopOffset==='function'?sectionTopOffset(h,w):h*.04):Math.max(h*.04,h*.96-block-24*h/720))+12*h/720)+'px';
+  const panel=document.querySelector('.caption-panel[data-edge="'+img.dataset.edge+'"]');
+  img.style.left=(parseFloat(panel.style.left)+Math.max(0,w*.06-size))+'px';
+  img.style.top=(parseFloat(panel.style.top)+12*h/720)+'px';
   img.style.width=img.style.height=size+'px';
   let label=img.nextElementSibling;
   if(!label?.classList.contains('speaker-label')){
@@ -1030,7 +1111,7 @@ async function auditionCue(ending){
 }
 el('playCueStart').onclick=()=>auditionCue(false);
 el('playCueEnd').onclick=()=>auditionCue(true);
-function enableCaptions(){if(track.mode==='off'){track.mode='both';el('language').value='both'}}
+function enableCaptions(){if(track.mode==='off'){track.mode=initial.japaneseOnly?'ja':'both';el('language').value=track.mode}}
 const cueMenu=el('cueMenu');
 let menuCue=null;
 const capturingScenes=new WeakSet();

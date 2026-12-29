@@ -13,6 +13,27 @@ from clip_downloader.preview import PreviewServer
 
 
 class PreviewTests(unittest.TestCase):
+    def test_lite_blocks_publish_and_requires_opt_in_for_translation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'source.mp4'
+            path.touch()
+            server = PreviewServer(Path(directory) / 'lite.db', lite=True)
+            try:
+                url = server.add(path, directory, {}, studio=True)
+                with urlopen(url) as response:
+                    page = response.read().decode()
+                self.assertNotIn('id="releaseOpen"', page)
+                self.assertNotIn('id="releaseDialog"', page)
+                for action in ('release-connect', 'release-prepare', 'release-upload', 'english'):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url+action, b'{}', {'Content-Type': 'application/json'}))
+                    self.assertEqual(error.exception.code, 403)
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url+'release-status')
+                self.assertEqual(error.exception.code, 404)
+            finally:
+                server.close()
+
     def test_caption_presets_shared_between_videos_without_content(self):
         with tempfile.TemporaryDirectory() as directory:
             server = PreviewServer(Path(directory) / 'drafts.db')
@@ -52,6 +73,14 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual(json.load(response), [16384] * 10)
             with self.assertRaises(HTTPError):
                 urlopen(url + 'waveform/-1', timeout=5)
+            normal_range = server.add(path, directory, {})
+            with self.assertRaises(HTTPError):
+                urlopen(normal_range + 'waveform/1', timeout=5)
+            lite = PreviewServer(Path(directory) / 'lite.db', lite=True)
+            self.addCleanup(lite.close)
+            lite_range = lite.add(path, directory, {})
+            with urlopen(lite_range + 'waveform/1', timeout=5) as response:
+                self.assertEqual(json.load(response), [16384] * 10)
 
     def test_cancel_uses_owned_job_and_reports_terminal_state(self):
         with tempfile.TemporaryDirectory() as directory:

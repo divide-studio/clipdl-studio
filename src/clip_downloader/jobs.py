@@ -23,6 +23,7 @@ class Job:
     folder: str | None = None
     progress: str = "待機中"
     dead_polls: int = 0
+    followup: tuple | None = None
     stopping: bool = False
     stop_thread: object = None
     stop_error: str | None = None

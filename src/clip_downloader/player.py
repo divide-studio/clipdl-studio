@@ -7,12 +7,134 @@ import time
 from pathlib import Path
 
 
-def player_worker(url, events, closing, smoke=False, studio=False):
+def check_lite_waveform(window):
+    """Exercise WebView2 with the local range-player smoke fixture."""
+    window.evaluate_js("zoom.value='100%';zoom.dispatchEvent(new Event('change'))")
+    time.sleep(.3)
+    result = window.evaluate_js("""
+        (()=>{
+         const wave=el('cutWave'), bar=el('cutOverview'), rect=wave.getBoundingClientRect();
+         if(!rect.width||!el('cutAudio').width||el('cutParts').children.length!==2)return 'overview';
+         if(innerWidth>660 && el('rangeList').getBoundingClientRect().left<v.getBoundingClientRect().right-1)return 'layout';
+         if(el('cutTimeline').getBoundingClientRect().top<v.getBoundingClientRect().bottom)return 'timeline';
+         const fire=(node,type,x)=>node.dispatchEvent(new PointerEvent(type,
+          {pointerId:44,clientX:rect.left+rect.width*x,bubbles:true,cancelable:true}));
+         wave.setPointerCapture=()=>{};
+         bar.setPointerCapture=()=>{};
+         fire(bar,'pointerdown',0);
+         el('cutIn').click();
+         if(el('cutScale').textContent!=='10秒')return 'zoom';
+         fire(wave,'pointerdown',.7);fire(wave,'pointermove',.2);fire(wave,'pointerup',.2);
+         if(selected!==-1||s.value!==fmt(2)||e.value!==fmt(7))return 'select';
+         el('addRange').click();
+         fire(el('cutStart'),'pointerdown',.2);fire(wave,'pointerup',.3);
+         fire(el('cutEnd'),'pointerdown',.7);fire(wave,'pointerup',.8);
+         if(s.value!==fmt(3)||e.value!==fmt(8)||ranges.at(-1)[0]!==2)return 'edges';
+         el('updateRange').click();
+         fire(wave,'pointerdown',.1);fire(wave,'pointermove',.4);
+         document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+         if(s.value!==fmt(3)||e.value!==fmt(8)||el('cutParts').children.length!==3)return 'cancel';
+         const band=el('cutBand'),index=selected;
+         if(getComputedStyle(band).cursor!=='grab'||getComputedStyle(band).pointerEvents==='none')return 'band';
+         fire(band,'pointerdown',.5);fire(wave,'pointermove',.9);
+         const rightLimit=Math.min(12,v.duration);
+         if(s.value!==fmt(rightLimit-5)||e.value!==fmt(rightLimit))return 'right limit';
+         fire(wave,'pointermove',.1);
+         if(s.value!==fmt(0)||e.value!==fmt(5))return 'left limit';
+         document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+         if(s.value!==fmt(3)||e.value!==fmt(8))return 'move cancel';
+         fire(band,'pointerdown',.5);fire(wave,'pointerup',.6);
+         if(s.value!==fmt(4)||e.value!==fmt(9)||selected!==index||ranges[index][0]!==3)return 'move';
+         el('updateRange').click();
+         if(ranges[index][0]!==4||ranges[index][1]!==9)return 'move update';
+         fire(band,'pointerdown',.6);fire(wave,'pointerup',.5);
+         el('updateRange').click();
+         band.dispatchEvent(new PointerEvent('pointerdown',{pointerId:44,clientX:rect.left+rect.width*.4,
+           bubbles:true,cancelable:true,shiftKey:true}));
+         fire(wave,'pointermove',.6);
+         if(s.value!==fmt(4)||e.value!==fmt(6))return 'new inside selection';
+         fire(wave,'pointercancel',.6);
+         fire(band,'pointerdown',.4);fire(wave,'pointerup',.4);
+         if(Math.abs(v.currentTime-4)>.1)return 'seek';
+         wave.dispatchEvent(new WheelEvent('wheel',{deltaX:rect.width/10,cancelable:true}));
+         if(Math.abs(v.currentTime-5)>.1)return 'scroll';
+         el('range').click();
+         if(stopAt!==8||Math.abs(v.currentTime-3)>.1||v.paused)return 'play range';
+         el('videoStart').click();
+         if(!v.paused||stopAt!==null||v.currentTime>.1)return 'video start';
+         el('rangeStart').click();
+         if(!v.paused||Math.abs(v.currentTime-3)>.1||s.value!==fmt(3)||e.value!==fmt(8))return 'range start';
+         const req=new XMLHttpRequest();req.open('GET',location.href,false);req.send();
+         const data=JSON.parse(new DOMParser().parseFromString(req.responseText,'text/html').querySelector('#draft').dataset.state);
+         return JSON.stringify(data.ranges.at(-1))==='[3,8]'?'ok':'draft';
+        })()
+    """)
+    if result != 'ok':
+        raise RuntimeError(f'Lite版の範囲クリップ波形を確認できませんでした。{result}')
+
+
+def check_lite_candidates(window):
+    """Exercise the candidate list with short source intervals and no external services."""
+    result = window.evaluate_js("""
+        (()=>{
+         ranges.splice(0);titles.splice(0);selected=-1;renderRanges();
+         const key=(code,options={})=>document.dispatchEvent(new KeyboardEvent('keydown',
+           {code,key:code,bubbles:true,cancelable:true,...options}));
+         const add=(a,b)=>{v.currentTime=a;key('KeyI');v.currentTime=b;key('KeyO');key('Enter')};
+         add(1,1.5);add(2,2.5);add(3,3.5);
+         if(JSON.stringify(ranges)!=='[[1,1.5],[2,2.5],[3,3.5]]')return 'I/O/Enter';
+         key('ArrowLeft');if(Math.abs(v.currentTime-2.5)>.02)return 'left';
+         key('ArrowRight',{shiftKey:true});
+         if(Math.abs(v.currentTime-Math.min(v.duration,12.5))>.02)return 'shift right';
+         key('Delete');if(ranges.length!==2)return 'delete';
+         key('KeyZ',{ctrlKey:true});if(ranges.length!==3)return 'undo';
+         const rows=el('ranges').children;
+         const input=rows[0].querySelector('.range-title');
+         input.value='first';input.dispatchEvent(new Event('input'));
+         rows[1].querySelector('.pick').click();
+         const transfer=new DataTransfer();
+         const send=(node,type)=>node.dispatchEvent(new DragEvent(type,
+          {dataTransfer:transfer,bubbles:true,cancelable:true}));
+         if(!send(rows[0].querySelector('img'),'dragstart'))return 'drag disabled';
+         send(rows[2],'dragover');send(rows[2],'drop');
+         if(titles[2]!=='first'||ranges[2][0]!==1||rows[0].querySelector('.pick').checked)return 'order';
+         rows[1].querySelector('img').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+         if(selected!==1||stopAt!==3.5||v.paused)return 'audition';
+         v.pause();stopAt=null;
+         const before=ranges.length;
+         rows[0].querySelector('input.range-title').dispatchEvent(
+          new KeyboardEvent('keydown',{code:'Delete',bubbles:true}));
+         if(ranges.length!==before)return 'editing';
+         const req=new XMLHttpRequest();req.open('GET',location.href,false);req.send();
+         const draft=JSON.parse(new DOMParser().parseFromString(req.responseText,'text/html').querySelector('#draft').dataset.state);
+         if(JSON.stringify(draft.included)!=='[false,true,true]')return 'saved flags';
+         el('exportMode').value='split';el('export').click();
+         return 'ok';
+        })()
+    """)
+    if result != "ok":
+        raise RuntimeError(f"候補一覧の確認に失敗しました。{result}")
+    for count in (2, 1):
+        if count == 1:
+            window.evaluate_js("el('exportMode').value='join';el('export').click()")
+        deadline = time.monotonic() + 15
+        while window.evaluate_js("el('export').disabled"):
+            if time.monotonic() > deadline:
+                raise RuntimeError("Lite版の書き出し受付がタイムアウトしました。")
+            time.sleep(.1)
+        if not window.evaluate_js(f"status.textContent.startsWith('{count}件受付')"):
+            raise RuntimeError("Lite版の書き出し件数が一致しません。")
+    if not window.evaluate_js("Array.from(el('ranges').querySelectorAll('img')).some(img=>img.naturalWidth>0)"):
+        raise RuntimeError("候補のサムネイルを確認できませんでした。")
+
+
+def player_worker(url, events, closing, smoke=False, studio=False, lite=False, english=False):
     try:
         import webview
         title = "字幕編集" if studio else "下見・範囲クリップ"
-        window = webview.create_window(f"ClipDL Studio — {title}", url, width=1120, height=900,
-                                       min_size=(760, 600))
+        brand = "ClipDL Studio Lite" if lite else "ClipDL Studio"
+        window = webview.create_window(f"{brand} — {title}", url, width=1120, height=900,
+                                       min_size=(760, 600), maximized=lite and not studio)
         loaded = threading.Event()
         window.events.loaded += loaded.set
         window.events.closed += closing.set
@@ -51,6 +173,29 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                         """)
                         if not saved:
                             raise RuntimeError("区間保存または表示倍率を確認できませんでした。")
+                        if lite and studio:
+                            result = window.evaluate_js("""
+                                (()=>{
+                                 el('editView').click();
+                                 v.pause();
+                                 el('newCue').click();
+                                 const row=track.rows[cueIndex];
+                                 if(!row)return null;
+                                 el('ja').value='テスト字幕';
+                                 el('ja').dispatchEvent(new Event('input'));
+                                 const jaOnly=initial.japaneseOnly;
+                                 const visible=getComputedStyle(el('translateEnglish')).display!=='none';
+                                 const saved=saveDraft() && row.ja==='テスト字幕';
+                                 el('previewView').click();
+                                 return [saved && !el('releaseOpen') && !el('releaseDialog') &&
+                                   !!el('export') && !!el('timelineAudio') &&
+                                   document.body.classList.contains('preview-mode'), visible, jaOnly, track.mode];
+                                })()
+                            """)
+                            if result != [True, english, not english, 'both' if english else 'ja']:
+                                raise RuntimeError(f"Lite版の字幕・プレビュー切替を確認できませんでした。{result}")
+                            events.put(("verified", "Lite版の字幕編集・プレビューを確認"))
+                            break
                         if not studio:
                             if window.evaluate_js("Boolean(el('captions'))"):
                                 raise RuntimeError("範囲クリップに字幕編集が表示されています。")
@@ -83,6 +228,9 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             """)
                             if not end_seek_ok:
                                 raise RuntimeError("区間終了5秒前へのシークを確認できませんでした。")
+                            if lite:
+                                check_lite_waveform(window)
+                                check_lite_candidates(window)
                             events.put(("verified", "下見の再生・候補追加・視聴位置保存を確認"))
                             break
                         captions_saved = window.evaluate_js("""
@@ -528,6 +676,54 @@ def player_worker(url, events, closing, smoke=False, studio=False):
                             el('showIcons').checked=true;el('showIcons').dispatchEvent(new Event('change'));showSpeaker();
                             centered && hidden && left && originalSize && Array.from(document.querySelectorAll('.speaker-icon')).some(n=>!n.hidden) && introMusic.volume<=0.2 && Math.abs(a.width/v.getBoundingClientRect().width-.704)<.01
                         """)
+                        if centered_ok and not window.evaluate_js("""
+                            (()=>{
+                             const canvas=el('timelineAudio'),toggle=el('timelineToggle');
+                             const folded=toggle.getAttribute('aria-expanded')==='false';
+                             if(folded)toggle.click();
+                             const scale=()=>el('timelineScale').textContent;
+                             const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',
+                               {ctrlKey:true,key,bubbles:true,cancelable:true}));
+                             const wheel=(deltaY,ctrlKey,deltaX=0,target=canvas)=>target.dispatchEvent(new WheelEvent('wheel',
+                               {ctrlKey,deltaY,deltaX,bubbles:true,cancelable:true,clientX:canvas.getBoundingClientRect().left+10}));
+                             if(v.duration<=10){if(folded)toggle.click();return true}
+                             const originalSpan=Number(Math.min(20,v.duration).toFixed(1))+'秒';
+                             const savedTime=v.currentTime;
+                             v.currentTime=2;
+                             const near=t=>Math.abs(v.currentTime-t)<.01;
+                             const dx=canvas.getBoundingClientRect().width/10;
+                             const ok=key(el('ja'),'ArrowRight') && !key(canvas,'ArrowRight') && scale()==='10秒'
+                               && !wheel(-30,true) && scale()==='5秒' && near(2)
+                               && !wheel(2,false,dx) && near(2.5) && !wheel(0,false,-dx) && near(2)
+                               && !wheel(100,false) && near(2.25) && !wheel(-100,false) && near(2)
+                               && wheel(100,false,0,el('timelineLanes')) && near(2)
+                               && !wheel(-2000,false) && near(0) && scale()==='5秒'
+                               && !wheel(30,true) && scale()==='10秒' && !key(canvas,'ArrowLeft') && scale()===originalSpan;
+                             v.currentTime=savedTime;
+                             if(folded)toggle.click();
+                             return ok;
+                            })()
+                        """):
+                            raise RuntimeError("波形の時間移動・ズーム操作を確認できませんでした。")
+                        if centered_ok and not window.evaluate_js("""
+                            (()=>{
+                             const p=document.querySelector('.caption-panel:not([hidden])'),row=p._row;
+                             const icon=document.querySelector('.speaker-icon:not([hidden])');
+                             const offset=()=>icon.getBoundingClientRect().left-p.getBoundingClientRect().left;
+                             const before=offset(),original=p.getBoundingClientRect();
+                             // Synthetic pointer events have no OS pointer to capture.
+                             p.setPointerCapture=()=>{};
+                             const fire=(type,x,y)=>p.dispatchEvent(new PointerEvent(type,
+                              {pointerId:42,isPrimary:true,clientX:x,clientY:y}));
+                             fire('pointerdown',100,100);fire('pointermove',-2000,-2000);fire('pointerup',-2000,-2000);
+                             delete p.setPointerCapture;
+                             const moved=row.anchor?.join()==='0,0' && Math.abs(offset()-before)<1 &&
+                               p.getBoundingClientRect().left<original.left;
+                             p.dispatchEvent(new MouseEvent('dblclick'));
+                             return moved && !row.anchor && Math.abs(p.getBoundingClientRect().left-original.left)<1;
+                            })()
+                        """):
+                            raise RuntimeError("字幕のドラッグ配置・解除を確認できませんでした。")
                         if not centered_ok:
                             geometry = window.evaluate_js("[zoom.value, v.clientWidth, v.clientHeight, el('timeline').offsetHeight]")
                             raise RuntimeError(f"字幕の中央配置・アイコン表示切替を確認できませんでした。{geometry}")
@@ -669,11 +865,11 @@ def player_worker(url, events, closing, smoke=False, studio=False):
 
 
 class EmbeddedPlayer:
-    def __init__(self, url, smoke=False, *, studio=False):
+    def __init__(self, url, smoke=False, *, studio=False, lite=False, english=False):
         context = mp.get_context("spawn")
         self.events = context.Queue()
         self.closing = context.Event()
-        self.process = context.Process(target=player_worker, args=(url, self.events, self.closing, smoke, studio))
+        self.process = context.Process(target=player_worker, args=(url, self.events, self.closing, smoke, studio, lite, english))
         self.process.start()
         self.dead_polls = 0
 
@@ -749,25 +945,40 @@ class YouTubeMiniPlayer(EmbeddedPlayer):
         self.dead_polls = 0
 
 
-def smoke_player(path):
-    return all(_smoke_player(path, studio) for studio in (False, True))
+def smoke_player(path, *, lite=False, english=False):
+    return all(_smoke_player(path, studio, lite, english) for studio in (False, True))
 
 
-def _smoke_player(path, studio):
+def _smoke_player(path, studio, lite=False, english=False):
     from clip_downloader.preview import PreviewServer
     temp = tempfile.TemporaryDirectory()
-    server = PreviewServer(Path(temp.name) / "drafts.db")
-    player = EmbeddedPlayer(server.add(Path(path), str(Path(path).parent), {}, studio=studio), smoke=True, studio=studio)
+    server = PreviewServer(Path(temp.name) / "drafts.db", lite=lite, english=english)
+    player = EmbeddedPlayer(server.add(Path(path), temp.name, {}, studio=studio),
+                            smoke=True, studio=studio, lite=lite, english=english)
     verified = False
+    rendered = []
+
+    def render(request):
+        from clip_downloader.local_clip import run_local_clip
+        if request.directory != temp.name or request.after_export != "none":
+            raise ValueError("テスト用の一時フォルダ以外には出力できません。")
+        result = run_local_clip(request, lambda _: None)
+        if Path(result["output"]).stat().st_size:
+            rendered.append(request.intervals)
+
     try:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
+            if lite and not studio:
+                server.poll(render)
             for kind, message in player.poll():
                 if kind == "error":
                     raise RuntimeError(message)
                 if kind == "verified":
                     verified = True
             if player.finished:
+                if lite and not studio and rendered != [((3, 3.5),), ((1, 1.5),), ((3, 3.5), (1, 1.5))]:
+                    raise RuntimeError(f"出力した区間が一致しません。{rendered}")
                 return verified
             time.sleep(0.1)
         return False

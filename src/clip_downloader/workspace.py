@@ -12,7 +12,6 @@ from tkinter import filedialog, simpledialog, ttk
 import imageio_ffmpeg
 from PIL import Image, ImageTk
 
-from clip_downloader.operation_history import reopen_entry
 from clip_downloader.theme import MUTED
 
 NAV = '#132c30'
@@ -45,8 +44,8 @@ class Workspace:
         self.view.bind('<Configure>', self.resize)
         root.bind('<MouseWheel>', self.scroll, add='+')
 
-    def navigation(self, groups):
-        tk.Label(self.links, text='ClipDL Studio', font=('Segoe UI', 15, 'bold'),
+    def navigation(self, groups, *, brand='ClipDL Studio'):
+        tk.Label(self.links, text=brand, font=('Segoe UI', 15, 'bold'),
                  bg=NAV, fg='white', pady='12p').pack(anchor='w', padx='12p')
         for group, pages in groups:
             if group:
@@ -274,6 +273,7 @@ class Home:
         selected = self.table.selection()
         if selected:
             try:
+                from clip_downloader.operation_history import reopen_entry
                 reopen_entry(self.rows[selected[0]][1], self.app.reopen_operation)
             except (OSError, ValueError, KeyError) as error:
                 self.detail.set(str(error))

@@ -10,6 +10,77 @@ from clip_downloader.search import SearchResult
 from clip_downloader.sources import SourceDialog
 
 
+class LiteDownloadMenuTests(unittest.TestCase):
+    def test_completed_video_actions(self):
+        from clip_downloader.download import DownloadRequest
+
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict('os.environ', LOCALAPPDATA=directory))
+        root = tk.Tk()
+
+        def close_window():
+            for callback in root.tk.call('after', 'info'):
+                root.after_cancel(callback)
+            root.destroy()
+
+        self.addCleanup(close_window)
+        root.withdraw()
+        app = Application(root, lite=True)
+        table, menu = app.table, app.queue_menu
+        event = SimpleNamespace(x=1, y=1, x_root=1, y_root=1)
+
+        def popup(job):
+            with patch.object(table, 'identify_region', return_value='cell'), \
+                    patch.object(table, 'identify_row', return_value=job.id), patch.object(menu, 'tk_popup'):
+                app.popup_queue_menu(event)
+
+        def add(name, state):
+            job = app.downloads.add(DownloadRequest('https://example.com/video', directory))
+            path = Path(directory) / name
+            path.touch()
+            job.state = state
+            job.terminal = {'result': {'output': str(path), 'title': name}}
+            table.insert('', 'end', iid=job.id)
+            return job
+
+        first = add('first.mp4', 'done')
+        other = add('other.mp4', 'skipped')
+        table.selection_set(first.id)
+        popup(other)
+        self.assertEqual(table.selection(), (other.id,))
+        self.assertEqual([menu.entrycget(i, 'label') for i in range(3)],
+                         ['範囲クリップ', '日本語文字起こし', '削除（ごみ箱へ）…'])
+        with patch.object(app.library, 'open_player') as open_player:
+            menu.invoke(0)
+            open_player.assert_called_once_with(Path(directory)/'other.mp4', other.terminal['result'], studio=False)
+        menu.invoke(1)
+        self.assertEqual(app.analysis.path.get(), str(Path(directory)/'other.mp4'))
+        self.assertEqual(app.notebook.select(), str(app.analysis.frame))
+        app.notebook.select(app.download_frame)
+        popup(first)
+        with patch('clip_downloader.library.messagebox.askyesno', side_effect=[False, True, True]), \
+                patch('clip_downloader.library.recycle_file', side_effect=[OSError('busy'), None]) as recycle, \
+                patch('clip_downloader.library.messagebox.showerror') as error:
+            menu.invoke(2)
+            recycle.assert_not_called()
+            menu.invoke(2)
+            error.assert_called_once()
+            self.assertTrue(table.exists(first.id))
+            menu.invoke(2)
+            self.assertEqual(recycle.call_args.args[0], Path(directory)/'first.mp4')
+            self.assertFalse(table.exists(first.id))
+            self.assertTrue(table.exists(other.id))
+        duplicate = add('other.mp4', 'skipped')
+        table.selection_set((other.id, duplicate.id))
+        popup(other)
+        self.assertEqual(menu.index('end'), 0)
+        self.assertEqual(menu.entrycget(0, 'label'), '選択したキューを削除')
+        pending = add('pending.mp4', 'pending')
+        popup(pending)
+        self.assertEqual(menu.index('end'), 0)
+        self.assertEqual(menu.entrycget(0, 'label'), '選択したキューを削除')
+
+
 class VideoMenuTests(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())

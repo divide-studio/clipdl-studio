@@ -55,6 +55,7 @@ class AnalysisRequest:
     source: dict = field(default_factory=dict)
     mode: str = "precise"
     prepare_playback: bool = False
+    auto_review: dict | None = None
 
     def validate(self):
         if self.mode != "precise":
@@ -239,6 +240,18 @@ def run_analysis(request, emit):
 
 def analysis_worker(request, events):
     try:
-        events.put({"type": "done", "result": run_analysis(request, events.put)})
+        result = run_analysis(request, events.put)
+        if request.auto_review is not None and result["subtitle_count"]:
+            from clip_downloader.analysis_history import review_in_codex
+
+            def progress(text):
+                events.put({"type": "analysis_progress", "text": text})
+
+            progress("Codexで日本語を補正中…")
+            try:
+                result["review"] = review_in_codex(result["output"], progress, **request.auto_review)
+            except Exception as error:  # noqa: BLE001 - the transcript is already saved.
+                result["review_error"] = str(error)
+        events.put({"type": "done", "result": result})
     except Exception as error:  # noqa: BLE001 - serialize worker failure to the UI
         events.put({"type": "error", "text": str(error)})

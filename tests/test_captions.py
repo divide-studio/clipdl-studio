@@ -21,6 +21,50 @@ from clip_downloader.preview import PreviewServer
 
 
 class CaptionTests(unittest.TestCase):
+    def test_drag_anchor_override_and_export(self):
+        from clip_downloader.captions import caption_track, panel_origin, write_ass
+        row = {'start': 0, 'end': 1, 'ja': '字幕', 'en': '', 'speaker': 'A'}
+        track = {'mode': 'ja', 'position': 'bottom', 'size': 26, 'rows': [row], 'speakerAnchors': {'A': [1, .5]}}
+        self.assertEqual(panel_origin(caption_track(track), row, 1000, 120, 0), (296, 300))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'captions.ass'
+            for width in (405, 1280):
+                row['anchor'] = [.5, 0]
+                write_ass(path, caption_track(track), 0, 1, width)
+                self.assertIn(rf'\pos({width*.148:.3f},0.000)', path.read_text(encoding='utf-8-sig'))
+        for bad in ([True, 0], [0, 1.1], [0], [float('nan'), 0], None):
+            row['anchor'] = bad
+            with self.assertRaises(ValueError):
+                caption_track(track)
+
+
+    def test_dragged_panel_and_icon_pixels(self):
+        from clip_downloader.local_clip import LocalClipRequest, run_local_clip
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.mp4'
+            ffmpeg = [imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error']
+            flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+            subprocess.run([*ffmpeg, '-f', 'lavfi', '-i', 'color=black:s=1280x720:d=0.5', str(source)],
+                           creationflags=flags, check=True)
+            icon = io.BytesIO()
+            Image.new('RGB', (96, 96), 'red').save(icon, 'PNG')
+            track = {'mode': 'ja', 'size': 26, 'position': 'bottom', 'panelColor': '#0000ff',
+                     'icons': {'A': base64.b64encode(icon.getvalue()).decode('ascii')},
+                     'speakerAnchors': {'A': [1, 0]},
+                     'rows': [{'start': 0, 'end': .5, 'ja': '字幕', 'en': '', 'speaker': 'A'}]}
+            for width, height in [(1280, 720), (720, 1280)]:
+                if width < height:
+                    track['cropX'] = 50
+                request = LocalClipRequest(str(source), directory, 0, .5, captions=track)
+                output = run_local_clip(request, lambda event: None)['output']
+                pixels = subprocess.check_output([*ffmpeg, '-i', output, '-frames:v', '1',
+                                                  '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'],
+                                                 creationflags=flags)
+                frame = Image.frombytes('RGB', (width, height), pixels)
+                self.assertGreater(frame.getpixel((int(width*.328), 40))[0], 180)
+                self.assertGreater(frame.getpixel((int(width*.85), 40))[2], 100)
+                self.assertLess(frame.getpixel((int(width*.2), 40))[2], 20)
+
     def test_rendered_bilingual_block_is_centered_and_inside_background(self):
         from clip_downloader.local_clip import LocalClipRequest, run_local_clip
         with tempfile.TemporaryDirectory() as directory:

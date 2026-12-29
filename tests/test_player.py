@@ -32,6 +32,8 @@ class PlayerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
             else:
                 self.assertTrue(smoke_player(path))
+                self.assertTrue(smoke_player(path, lite=True))
+                self.assertTrue(smoke_player(path, lite=True, english=True))
 
 
 if __name__ == '__main__':

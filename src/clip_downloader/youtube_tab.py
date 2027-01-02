@@ -6,19 +6,13 @@ import threading
 import webbrowser
 from datetime import datetime
 from tkinter import Menu, StringVar, filedialog, ttk
-from tkinter.scrolledtext import ScrolledText
 from urllib.parse import urlencode
 
 from clip_downloader.search import SearchResult
 from clip_downloader.sources import SourceDialog
+from clip_downloader.video_analysis_ui import AnalyticsPage
 from clip_downloader.video_menu import VideoContextMenu
 from clip_downloader.youtube_account import YouTubeAccount, read_client, remove_token
-from clip_downloader.youtube_analytics import (
-    analytics_account,
-    analytics_file,
-    report_text,
-    retention,
-)
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 
@@ -91,20 +85,8 @@ class YouTubeTab:
         lists_frame = ttk.Frame(sections, padding=8)
         sections.add(likes_frame, text="高評価")
         sections.add(lists_frame, text="再生リスト")
-        analysis = ttk.Frame(sections, padding=8)
-        sections.add(analysis, text="視聴者維持率")
-        toolbar = ttk.Frame(analysis)
-        toolbar.pack(fill="x")
-        ttk.Button(toolbar, text="分析用に接続", command=self.connect_analysis).pack(side="left")
-        ttk.Button(toolbar, text="分析用の接続を解除", command=self.disconnect_analysis).pack(side="left", padx=8)
-        ttk.Label(analysis, text="チャンネル所有者として接続し、自分の動画URLまたは動画IDを入力してください。").pack(anchor="w",pady=6)
-        entry = ttk.Frame(analysis)
-        entry.pack(fill="x")
-        self.analysis_video = StringVar()
-        ttk.Entry(entry, textvariable=self.analysis_video).pack(side="left",fill="x",expand=True)
-        ttk.Button(entry, text="維持率を取得", command=self.fetch_analysis).pack(side="left",padx=6)
-        self.analysis_text = ScrolledText(analysis, height=12, width=50, state="disabled",wrap="word")
-        self.analysis_text.pack(fill="both",expand=True,pady=8)
+        self.analytics = AnalyticsPage(notebook, self.client_file)
+        ttk.Button(actions, text="動画分析", command=lambda: notebook.select(self.analytics.frame)).pack(side="left", padx=8)
         likes_frame.columnconfigure(0, weight=1)
         likes_frame.rowconfigure(0, weight=1)
         self.likes_table = self.make_table(likes_frame, ("タイトル", "チャンネル", "高評価に追加した日時"))
@@ -201,7 +183,7 @@ class YouTubeTab:
             return
         self.busy = True
         self.update_buttons()
-        self.status.set("YouTubeから読み込み中…" if kind not in ("connect","analytics_connect") else
+        self.status.set("YouTubeから読み込み中…" if kind != "connect" else
                         "ブラウザでGoogleアカウントを選び、アクセスを許可してください。")
 
         def worker():
@@ -210,41 +192,6 @@ class YouTubeTab:
             except (OSError, ValueError, TimeoutError, KeyError, TypeError) as error:
                 self.results.put((kind, None, str(error)))
         threading.Thread(target=worker, daemon=True).start()
-
-    def display_analysis(self, text):
-        self.analysis_text.configure(state="normal")
-        self.analysis_text.delete("1.0", "end")
-        self.analysis_text.insert("1.0", text)
-        self.analysis_text.configure(state="disabled")
-
-    def connect_analysis(self):
-        path = self.client_file.get()
-        if not path:
-            self.status.set("先にOAuth JSONを選んでください。")
-            return
-        self.run("analytics_connect", lambda: analytics_account(path, True).channel())
-
-    def disconnect_analysis(self):
-        if self.busy:
-            return
-        try:
-            analytics_file().unlink(missing_ok=True)
-        except OSError:
-            self.status.set("分析用の接続情報を削除できませんでした。")
-            return
-        self.display_analysis("")
-        self.status.set("このPCの分析用接続を解除しました。")
-
-    def fetch_analysis(self):
-        if self.busy:
-            return
-        path = self.client_file.get()
-        video = self.analysis_video.get()
-        if not path or not video.strip():
-            self.status.set("OAuth JSONと動画URLまたは動画IDを確認してください。")
-            return
-        self.display_analysis("")
-        self.run("analytics", lambda: report_text(retention(analytics_account(path),video)))
 
     def connect(self):
         path = self.client_file.get()
@@ -341,18 +288,13 @@ class YouTubeTab:
         if self.closed:
             return
         try:
+            self.analytics.poll()
             kind, value, error = self.results.get_nowait()
         except queue.Empty:
             return
         self.busy = False
         if error:
             self.status.set(f"読み込みに失敗しました: {error[:250]}")
-        elif kind == "analytics_connect":
-            self.display_analysis("")
-            self.status.set(f"分析用の接続先　{value}")
-        elif kind == "analytics":
-            self.display_analysis(value)
-            self.status.set("分析結果を確認してください。")
         elif kind in ("connect", "refresh"):
             self.account, name, likes, playlists = value
             self.account_name.set(f"接続先: {name}")

@@ -110,7 +110,18 @@ class ReleaseTests(unittest.TestCase):
             try:
                 url = server.add(source, temp, {}, studio=True)
                 with urlopen(url) as response:
-                    self.assertIn('id="releaseOpen"', response.read().decode())
+                    page = response.read().decode()
+                    self.assertIn('id="releaseOpen"', page)
+                    self.assertIn('id="editorialReview"', page)
+                memo = "二役の声の違いを比較する"
+                request = Request(url+'release-editorial', data=json.dumps({'memo': memo}).encode(),
+                                  headers={'Content-Type': 'application/json'})
+                with urlopen(request) as response:
+                    self.assertTrue(json.load(response)['accepted'])
+                with urlopen(url+'release-status') as response:
+                    status = json.load(response)
+                    self.assertEqual(status['editorial'], memo)
+                    self.assertNotIn('editorial', status['bundle'])
                 with urlopen(url+'release-status') as response:
                     self.assertFalse(json.load(response)['busy'])
                 record = server.sources[url.split('/')[-2]]
@@ -120,6 +131,8 @@ class ReleaseTests(unittest.TestCase):
                 other = Path(temp) / 'other.mp4'
                 other.touch()
                 other_url = server.add(other, temp, {}, studio=True)
+                with urlopen(other_url+'release-status') as response:
+                    self.assertEqual(json.load(response)['editorial'], '')
                 with self.assertRaises(HTTPError):
                     urlopen(other_url+'release-asset/video')
                 with self.assertRaises(HTTPError):

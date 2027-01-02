@@ -503,7 +503,7 @@ class PreviewServer:
                     self.send_error(403)
                     return
                 origin = self.headers.get('Origin')
-                if record is None or action not in ('clip', 'draft', 'preview', 'preset', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
+                if record is None or action not in ('clip', 'draft', 'preview', 'preset', 'english', 'cancel', 'metadata-targets', 'metadata-apply', 'intro-layout', 'thumbnail', 'thumbnail-folder', 'release-editorial', 'release-connect', 'release-prepare', 'release-upload', 'release-cancel', 'release-folder') or origin not in (None, owner.origin):
                     self.send_error(403)
                     return
                 try:
@@ -550,7 +550,9 @@ class PreviewServer:
                             raise ValueError('ClipDL Studioで公開準備を開いてください。')
                         manager = owner.release(record)
                         operation = action[8:]
-                        if operation == 'cancel':
+                        if operation == 'editorial':
+                            manager.save_editorial(data)
+                        elif operation == 'cancel':
                             manager.cancel.set()
                         elif operation == 'folder':
                             if not manager.root.is_dir():

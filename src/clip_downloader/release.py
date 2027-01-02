@@ -251,9 +251,17 @@ class ReleaseManager:
         self.lock = threading.Lock()
         self.state = {'busy': False, 'message': '', 'bundle': read_json(self.root / 'latest.json'), 'source_url': record['source_url']}
 
+    def save_editorial(self, data):
+        if not isinstance(data, dict) or not isinstance(data.get('memo'), str) or len(data['memo']) > 6000:
+            raise ValueError('制作メモは6000文字以内で入力してください。')
+        with self.lock:
+            write_json(self.root / 'editorial.json', {'memo': data['memo']})
+
     def status(self):
         with self.lock:
-            return copy.deepcopy(self.state)
+            status = copy.deepcopy(self.state)
+            status['editorial'] = read_json(self.root / 'editorial.json').get('memo', '')
+            return status
 
     def report(self, message):
         with self.lock:

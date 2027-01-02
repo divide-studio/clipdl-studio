@@ -312,7 +312,7 @@ class Application:
                        ("リサーチ", self.research.frame)]),
             ("制作", [("ダウンロード・出力", frame), ("ダウンロード済み", self.library.frame),
                     ("文字起こし・解析", self.analysis.frame), ("解析履歴", self.analysis_history.frame)]),
-            ("管理", [("操作履歴", self.operation_history.frame), ("YouTube連携", self.youtube.frame),
+            ("管理", [("動画分析", self.youtube.analytics.frame), ("操作履歴", self.operation_history.frame), ("YouTube連携", self.youtube.frame),
                     ("設定", settings)])])
 
     def select_music(self, target, status):
